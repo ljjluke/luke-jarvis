@@ -286,6 +286,17 @@ export async function deriveEmployeeFacts(projectDir, fs, path, opts = {}) {
   // cards/company-state 是干净职位名"总经理"；两者必须归一到同一个键，否则同一个人
   // 会被当成两个员工（实测画面 6 人 vs 实际 4 人）。口径与 state/snapshot.js 一致。
   const roleKeyOf = (r) => String(r || '').split(/[（(·]|[，,]?影子/)[0].replace(/[：:].*$/, '').trim().toLowerCase()
+  // v0.15.15：岗位别名归一——同一岗位在不同轮次常被起不同名（CEO/总经理/总裁、
+  // 猎头/招聘总监）。画面按**岗位**去重，否则同一岗会显示成 3 个"不同的人"。
+  const JOB_ALIAS = [
+    [/^(ceo|总经理|总裁|老板|负责人|厂长|店长|主管|lead)/i, 'ceo'],
+    [/^(猎头|招聘总监|招聘|headhunter|talent|recruit)/i, 'headhunter'],
+  ]
+  const jobKeyOf = (r) => {
+    const k = roleKeyOf(r)
+    for (const [re, job] of JOB_ALIAS) if (re.test(k)) return job
+    return k
+  }
   try {
     const base = String(projectDir || '')
     if (!base) return out
@@ -298,10 +309,28 @@ export async function deriveEmployeeFacts(projectDir, fs, path, opts = {}) {
     // 修法：.agent-teams 为空**不再提前返回**，继续读 jarvis 事实（双源合并）。
     let teams = []
     try { teams = fs.readdirSync(teamsDir) } catch { teams = [] }
+    // v0.15.15 根治：只认**活跃团队**。scan 工作区有 10 个历史团队目录、
+    // 几十个早已离场的成员，全读进来会把 3D 画面塞满"不是当前项目的人"。
+    // 判定：① 有 active-team.json → 只认它列出的团队；
+    //      ② 否则按 team.json 的 mtime（默认 7 天内算活跃）。
+    const ACTIVE_TEAM_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+    let activeTeams = []
+    try {
+      const a = JSON.parse(fs.readFileSync(path.join(base, '.jarvis', 'active-team.json'), 'utf8'))
+      if (a && Array.isArray(a.teams)) activeTeams = a.teams.map(String)
+    } catch { activeTeams = [] }
+    const nowMs = Date.now()
+    teams = teams.filter((t) => {
+      if (/^(archive|\.|retired)/.test(String(t))) return false
+      if (activeTeams.length) return activeTeams.includes(String(t))
+      try {
+        const st = fs.statSync(path.join(teamsDir, String(t), 'team.json'))
+        return (nowMs - st.mtimeMs) < ACTIVE_TEAM_MAX_AGE_MS
+      } catch { return false }
+    })
     // 收集每个成员的活跃任务（跨团队合并，按 role 去重取最新）
     const byRole = new Map()
     for (const t of teams) {
-      if (/^(archive|\.|retired)/.test(String(t))) continue
       let d = null
       try { d = JSON.parse(fs.readFileSync(path.join(teamsDir, String(t), 'team.json'), 'utf8')) } catch { continue }
       const members = Array.isArray(d.members) ? d.members : []
@@ -309,7 +338,7 @@ export async function deriveEmployeeFacts(projectDir, fs, path, opts = {}) {
       for (const m of members) {
         const role = String(m.role || m.name || '').trim()
         if (!role) continue
-        const rk = roleKeyOf(role)
+        const rk = jobKeyOf(role)
         // 找该成员当前在办的任务（未终态）
         const open = tasks.find((x) => String(x.assignee || '') === role
           && !['completed', 'cancelled', 'failed', 'dropped'].includes(String(x.status || '')))
@@ -352,6 +381,40 @@ export async function deriveEmployeeFacts(projectDir, fs, path, opts = {}) {
         }
       }
     }
+    // v0.15.15 根治（关键）：**画面成员以 .jarvis/cards/ 为准**。
+    // cards 是 jarvis_distill 的真实产出（= 用户说的"蒸馏的成员"）；
+    // .agent-teams 的历史成员（核查A、冷装终验A~W…）没有卡 = 不是当前团队的人，
+    // 不能出现在画面里。team.json 只用来补充"有卡角色的"状态与任务。
+    let cardRoles = new Set()
+    const cardDisplayName = new Map()   // jobKey -> 卡片基名（唯一真相源）
+    try {
+      const cardsDir = path.join(base, '.jarvis', 'cards')
+      for (const n of fs.readdirSync(cardsDir)) {
+        if (!/^[^\/]*\.md$/i.test(String(n))) continue
+        if (/(^|[\\/])history([\\/]|$)/.test(String(n))) continue
+        const r = String(n).replace(/\.md$/i, '').trim()
+        if (!r) continue
+        const jk = jobKeyOf(r)
+        cardRoles.add(jk)
+        if (!cardDisplayName.has(jk)) cardDisplayName.set(jk, r)
+      }
+    } catch { cardRoles = new Set() }
+    if (cardRoles.size > 0) {
+      for (const [rk] of byRole) {
+        if (!cardRoles.has(rk)) byRole.delete(rk)
+      }
+      // 显示名统一用卡片基名（CEO / 猎头 / 前端架构师…），
+      // 而不是历史团队起的"总裁/招聘总监"这类别名。
+      for (const [rk, rec] of byRole) {
+        const dn = cardDisplayName.get(rk)
+        if (dn) {
+          if (!rec.persona) rec.persona = rec.name
+          rec.role = dn
+          rec.name = dn
+        }
+      }
+    }
+
     // ── JARVIS 事实叠加（v0.35）：.jarvis/cards + tickets + STATUS.md + exec-map ──
     // 这是本部署真正在跑的链路。放在最后叠加：同一 role 若 .agent-teams 与 jarvis
     // 都有，jarvis 那条优先（它的任务单是活着的真状态，team.json 往往是历史残留）。
@@ -374,7 +437,7 @@ export async function deriveEmployeeFacts(projectDir, fs, path, opts = {}) {
           team: 'jarvis',
           source: e.source,
         }
-        const rk = roleKeyOf(e.role)
+        const rk = jobKeyOf(e.role)
         const prev = byRole.get(rk)
         // jarvis 事实优先：只要它有明确状态（working/stalled/idle）就覆盖 team.json 的推断。
         // 但 name 保留更像"人名"的那个（team.json 的 name 常是干净职位名，
@@ -398,6 +461,27 @@ export async function deriveEmployeeFacts(projectDir, fs, path, opts = {}) {
         }
       }
     } catch { /* jarvis 事实不可用不阻断 */ }
+
+    // v0.15.15（最终收口）：显示名一律以 .jarvis/cards 的基名为准。
+    // 放在最后 —— 上面 jarvis 事实段会用 company-state 的 role（"总裁/招聘总监"）覆盖 name，
+    // 那是历史团队多轮换人时起的别名；用户要看的是 cards 里的正式岗位名。
+    if (cardDisplayName && cardDisplayName.size > 0) {
+      for (const [rk, rec] of byRole) {
+        const dn = cardDisplayName.get(rk)
+        if (dn && rec) {
+          if (!rec.persona && rec.name && rec.name !== dn) rec.persona = rec.name
+          rec.role = dn
+          rec.name = dn
+        }
+      }
+      // **无卡角色一律剔除**（必须放在最后）：
+      // jarvis 事实段（上面）会把 company-state 里的角色重新加回 byRole，
+      // 包括"猎头/招聘总监"这种**没有对应 .jarvis/cards/*.md** 的历史岗——
+      // 它们不是"蒸馏出来的成员"，不该出现在画面。
+      for (const rk of [...byRole.keys()]) {
+        if (!cardRoles.has(rk)) byRole.delete(rk)
+      }
+    }
     return [...byRole.values()]
   } catch { return out }
 }
