@@ -6,6 +6,49 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.19] - 2026-11-30
+
+### profile 内联旧 preset persona 致 unknown tool 死循环 —— 根治层
+
+用户反复报 `unknown tool "agent_teams_create_task"` / `agent_teams_edit_plan`。
+v0.15.18 已修 skill 同步与 UI 残留，但**还有一层更直接的根因**：
+
+- `~/.dsh/profiles/web/cordis.patch.yml` 里 `preset-jarvis-captain` 的 persona prefix
+  还是旧文本，原文明确指使模型：`"Use agent_teams_* to create the team and dispatch tasks;
+  … use agent_teams_reassign_task to wake it"`；
+- 而 agent-teams 插件在 v0.15.7 已三处 `disabled: true` → 工具不存在；
+- profile patch 优先级高于 bundle patch → 这段系统提示词压过已修正的 bundle 版，
+  模型照做 → unknown tool → 试变体 → 再报错 → 死循环。
+
+#### 修复
+
+1. **精确替换当前 profile 的这次内联 persona**（只换 `prefix: >-`…`complete: true` 这 11 行，
+   其余环境配置/模型/挂载一字不动，写前备份 `.bak-persona-*`）；yaml 解析校验通过。
+2. **新增 `scripts/sync-profile-preset.mjs`**（幂等、内容定位不硬编码行号）：
+   - 扫描 profile patch 中 `preset-jarvis-captain` / `jarvis-org` 的 persona 块；
+   - 含旧指引 `Use agent_teams_*` / `agent_teams_reassign_task to wake` 时，
+     用 bundle patch 同名 preset 的修正块替换；`--check` 只报告（退出码 1 = 待修）。
+3. **接入 CLI**：`setup` 第 3.5 步自动调用同步（失败只 warn 不阻断）；
+   `doctor` 调用 `--check`，待修时 FAIL 并打印修复命令。
+
+5. **新增 `scripts/relink-profiles.sh`（硬链接部署陷阱根治）**：
+   本次同一陷阱咬了三次——`webui/jarvis-v2-wings.html` 断链（links=1）、新脚本
+   `sync-profile-preset.mjs` 与测试 `profile-preset-sync.test.js` 在 profile 里完全缺失
+   （`git ls-files` 新增文件不会自动出现在 profile，原子保存会断链）。
+   脚本只镜像 git 跟踪文件、跳过 `node_modules`/`web.bak-*`/`*.rollback-*`、幂等、以 inode 复核；
+   接入 `setup` 第 3.6 步（设 `LUKE_JARVIS_REPO` 时实跑）。
+   `deploy/README.md` 补「硬链接部署机制」一节，写明两条不能想当然的前提。
+
+验证：
+- `node scripts/sync-profile-preset.mjs --check`（当前 profile）→ ok / exit 0；
+- 用旧版备份还原到临时 profile → `--check` exit 1 → 实际修复后旧指引消失、
+  该段与正式 profile 语义一致（仅 YAML 折叠换行宽度不同，`>-` 折叠后等价）；
+- `setup --dry-run` 的 3.5 段输出 ok；`doctor` 显示"内联 preset 与 bundle 一致"；
+- 旧版临时 HOME 下 `doctor` 正确 FAIL 并给出 `npx luke-jarvis setup --profile web`；
+- 全量测试 674/674（新增 3 条 preset-sync 回归测试）；
+- 重启 dsh-web：active、NRestarts=0、3080 监听、无启动错误、/jarvis-wings 200、
+  /api/jarvis/state 200/0.53s；进程启动时间晚于修复时间（确认加载的是新文件）。
+
 ## [0.15.18] - 2026-11-30
 
 ### 升级后 skill 不同步导致工具死循环 + UI 冲突残留清理

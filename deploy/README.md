@@ -48,6 +48,37 @@ ss -lntp | grep 3080
 # 若是手工起的孤儿：pkill -f 'bin/dsh web' 后再 systemctl start dsh-web
 ```
 
+## 硬链接部署机制（改仓库 = 改运行时，但有前提）
+
+`/root/luke-jarvis-remote/` 与 `/root/.dsh/profiles/*/node_modules/luke-jarvis/` 是**同一 inode**：
+改仓库文件，运行时立即看到（无需重装）。但这个前提有两条不能想当然：
+
+1. **新增文件不会自动出现。** 只有已经存在的对应路径才共享 inode；新脚本 / 新测试 /
+   新页面不会自己跑到 profile 里 → 运行时找不到 → `Cannot find module` 或测试数少了。
+2. **原子保存会断链。** 编辑器或脚本用「写临时文件 + rename」保存时，替换了 inode，
+   profile 里的旧路径指向孤児文件 → 改了半天，线上还是旧的。
+
+两种都会静默失效（不报错、页面照开）。实测事故：`webui/jarvis-v2-wings.html` 断链 links=1、
+`scripts/sync-profile-preset.mjs` 在 profile 里完全缺失 → 修复"没生效"。
+
+**每次改完仓库（尤其新增/删除文件）后跑一次镜像脚本：**
+
+```bash
+bash /root/luke-jarvis-remote/scripts/relink-profiles.sh            # 建/修全部硬链接
+bash /root/luke-jarvis-remote/scripts/relink-profiles.sh --dry-run  # 只看会改什么，不写盘
+```
+
+脚本只处理真实 profile（跳过 `node_modules`、`web.bak-*`、`*.rollback-*`），
+只镜像 `git ls-files`（不碰运行时私有产物），幂等（已正确链接的跳过），以 inode 复核。
+
+快速自检关键文件是否仍同 inode：
+
+```bash
+for f in webui/jarvis-v2-wings.html bin/luke-jarvis.mjs src/host/plugin.js; do
+  stat -c '%i' /root/luke-jarvis-remote/$f /root/.dsh/profiles/web/node_modules/luke-jarvis/$f
+done   # 两行 inode 必须相同
+```
+
 ## 验证清单（改动部署后必跑）
 
 ```bash

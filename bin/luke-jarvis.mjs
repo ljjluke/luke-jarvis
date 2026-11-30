@@ -22,6 +22,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnSync } from 'node:child_process'
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PKG = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'))
@@ -156,6 +157,40 @@ function setup() {
     else say(`  ${C.err('fail')} ${b.reason} —— 插件装了但不会被加载，页面会 404`)
   }
 
+  step('3.5) profile 内联 preset 同步（修正旧 agent_teams_* 指引）')
+  if (profile) {
+    try {
+      const r = spawnSync(process.execPath, [path.join(PKG_ROOT, 'scripts/sync-profile-preset.mjs'),
+        '--profile', profile.name, ...(DRY ? ['--dry-run'] : []), '--home', DSH_HOME], { encoding: 'utf8' })
+      const out = (r.stdout || '').trim().split(String.fromCharCode(10)).filter(Boolean)
+      for (const line of out) say(`  ${C.dim('')} ${line}`)
+      if (r.status !== 0 && r.status != null) say(`  ${C.warn('warn')} preset 同步脚本返回 ${r.status}（不阻断安装）`)
+    } catch (e) {
+      say(`  ${C.warn('warn')} preset 同步失败（不阻断）：${String((e && e.message) || e)}`)
+    }
+  } else {
+    say(`  ${C.warn('skip')} 无 profile，跳过`)
+  }
+
+  step('3.6) 硬链接自检（仓库 → profile，新文件必须显式链接）')
+  if (profile) {
+    const rl = path.join(PKG_ROOT, 'scripts/relink-profiles.sh')
+    if (fs.existsSync(rl)) {
+      try {
+        // 本脚本 src 是仓库版；setup 由 CLI 调用时 PKG_ROOT 可能就是 profile 内的包，
+        // 对「仓库→profile」镜像无意义。只有在能定位到仓库根时才跑。
+        const repoRoot = process.env.LUKE_JARVIS_REPO || ''
+        if (repoRoot && fs.existsSync(path.join(repoRoot, 'scripts/relink-profiles.sh')) && !DRY) {
+          const rr = spawnSync('bash', [path.join(repoRoot, 'scripts/relink-profiles.sh'), '--repo', repoRoot], { encoding: 'utf8' })
+          const o = (rr.stdout || '').trim().split(String.fromCharCode(10)).filter(Boolean)
+          for (const line of o) say('  ' + line)
+        } else {
+          say('  ' + C.dim('info') + ' 跳过（未设 LUKE_JARVIS_REPO 或 dry-run）；手工：bash scripts/relink-profiles.sh')
+        }
+      } catch (e) { say('  ' + C.warn('warn') + ' 硬链接自检失败（不阻断）：' + String((e && e.message) || e)) }
+    } else say('  ' + C.warn('skip') + ' 无 relink-profiles.sh')
+  }
+
   step('4) 下一步')
   say('  1. 重装依赖并重启 dsh（技能/预设/插件都在这一步真正生效）：')
   say(`     cd ${profile ? profile.dir : '<profile>'} && pnpm install --force`)
@@ -197,6 +232,19 @@ async function doctor() {
   const presetPatch = fs.existsSync(installedPatch) ? installedPatch : path.join(PKG_ROOT, 'cordis.patch.yml')
   const pc = bundleDeclaresPresets(presetPatch)
   pc.ok ? ok(`bundle patch 声明 jarvis-org / jarvis-captain（${path.relative(DSH_HOME, presetPatch) || presetPatch}）`) : fail(pc.reason)
+  // 内联 preset 一致性：profile 自带的 cordis.patch.yml 可能仍含旧版 captain persona（"Use agent_teams_*"），
+  // 它会压过 bundle 版 → 模型被指使调已移除的工具 → unknown tool 死循环。
+  try {
+    const r = spawnSync(process.execPath, [path.join(PKG_ROOT, 'scripts/sync-profile-preset.mjs'), '--check', '--home', DSH_HOME], { encoding: 'utf8' })
+    const out = (r.stdout || '').trim().split(String.fromCharCode(10)).filter(Boolean)
+    if (r.status === 1) {
+      fail('profile 的内联 preset persona 仍是旧 agent_teams_* 指引 —— 会致 unknown tool 死循环')
+      for (const line of out) say(`        ${line}`)
+      say(`        ${C.dim('修复：npx luke-jarvis setup --profile web')}`)
+    } else {
+      ok('profile 内联 preset persona 与 bundle 一致（无旧 agent_teams_* 指引）')
+    }
+  } catch (e) { warn('内联 preset 检测脚本执行失败：' + String((e && e.message) || e)) }
 
   step('profile')
   let profiles = []
