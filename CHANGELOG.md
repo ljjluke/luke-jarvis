@@ -6,6 +6,40 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.25] - 2026-11-30
+
+### SOLO 谎报：solo:true 却报达标并行 agent 数 → 账本假过（UI 永远只有一层）
+
+用户核对探针工作区 + 主项目 8 份记录发现：UI 里 ponder 只有一层，物理上没起过子 agent，但账本仍 PASS。
+
+**实证**
+- 探针 verify-result：`solo: true`，但 `agents: {bagua:8, plans:5, score:3, simulate:3, debate:3}`（全达标）→ PASS。
+  物理 0 子会话（派活的 childId 在 sessions 无落盘）。= 模型在 SOLO 模式报了达标数字，闸放行，账本"达标"但没真起。
+- 根因在闸：`agentOk = soloMode ? true : agentShortfalls.length===0` —— **SOLO 无条件放行**，
+  所以"先报达标数字再靠 SOLO 放行"能骗过账本。
+
+**认知纠正（避免继续改错地方）**
+- 用户认为"ponder 脚本真调 subagent API"——**错**。`step-guard.cjs` 是纯记录/校验脚本，
+  唯一子进程是装搜索插件（`dsh plugin add dsh-free-search`），**从不 spawn agent**。
+  `after(step, agentCount)` 的 agentCount 是**模型传进来的数字**，脚本只校验"够不够"。**真正起子 agent 的是模型**（成员会话里的 subagent 工具）。
+- 所以"让脚本真起 agent"做不到；能做的两件：① 去掉成员须知里 SOLO 惯性、让模型真起（v0.15.21 文案已改）；
+  ② 闸判据识别"SOLO 却报达标数"的矛盾并判 FAIL（本条）。
+
+**修复**
+- `jarvis_ponder_check`：新增 `soloClaimsParallel` —— soloMode 下若有任一阶段 agents 达下限 → issues.push 矛盾 + FAIL。
+  真 SOLO（agents 全 0 且如实，按顺序+产出核验）仍合法 PASS（不误伤真降级）。
+- `step-guard.cjs`：after 在 SOLO 下收到 >0 的 agentCount → 记 `state.solo_conflicts`（留痕）；
+  verify 输出 `solo_conflicts` 且非空 → issues + 判 FAIL。源头就拦住"两头占"。
+
+验证：
+- 探针真实数据（solo+达标）→ 改后判 **FAIL**，issue 点名"SOLO 模式却报"；
+- 真 SOLO（solo+agents 全0+产出齐全）→ **PASS**（不误伤）；
+- 全量 685/685（新增 2 条：SOLO 谎报 FAIL / 真 SOLO 放行）；step-guard 语法通过。
+
+**边界（如实标注）**
+- 探针那次同时报了 converge/score/simulate/debate 产出空壳（中文键/空壳），是多因素 FAIL，不只 SOLO 矛盾。
+- 历史已 PASS 的 t1-t7 记录（solo+数字）不会自动翻案（记录是静态的）；但今后任何新核验都会按新判据拦截。
+
 ## [0.15.24] - 2026-11-30
 
 ### 对照实验结论：execute 闸在 ticket 体系下 fail-open —— 补双账本

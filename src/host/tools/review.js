@@ -704,12 +704,19 @@ export const REVIEW_TOOLS = [
       const fpIssue = checkContentFingerprint(String(args.evidenceDir ?? args.dataDir ?? '').trim(), String(args.claimedConclusion ?? '').trim())
       if (fpIssue) issues.push(fpIssue)
 
-      // v0.15.9 根治：SOLO 模式（成员 depth-1，起不了子 agent）下 agentShortfalls 恒非空，
-      // 若把它计入 ok 判定 → 永远 FAIL → 永远不写 ponder-verify 记录 → 收口闸永远拦
-      // → 造成"员工没跑 ponder"的假象（实际跑了完整十阶段，磁盘有 11 个文件）。
-      // 口径对齐：SOLO 已在 issues 里明确标注"按十阶段顺序+产出文件核验，不算缺陷"，
-      // 判定公式必须采纳同一口径——SOLO 时不要求 agent 数。
-      const agentOk = soloMode ? true : agentShortfalls.length === 0
+      // v0.15.25 根治 SOLO 谎报（探针实证：solo:true + agents 达标 + PASS，但物理 0 子会话）：
+      // SOLO 模式与「报了达标 agent 数」互斥——SOLO 声明"起不了子 agent"，却又报出 bagua:8 这类并行数字，
+      // 自相矛盾=存疑=FAIL（这是"先报达标数字再靠 SOLO 放行"骗过账本的机制）。
+      // 真 SOLO：agents 全 0 且如实（或报低于下限）→ 按十阶段顺序+产出文件核验，合法通过。
+      const soloClaimsParallel = soloMode && STEPS.some((st) => {
+        const need = (MIN_AGENTS[st] || 0)
+        if (need === 0) return false
+        return Number((state.agents && state.agents[st]) || 0) >= need
+      })
+      if (soloClaimsParallel) {
+        issues.push('SOLO 模式却报了达标的并行子 agent 数（state.solo=true 与 agents 数自相矛盾）——SOLO 声称起不了子 agent，就不可能真有 bagua≥8/plans≥5 等；要么去掉 PONDER_SOLO=1 真起子 agent，要么如实报 0 并按自模拟核验，不许两头占。')
+      }
+      const agentOk = soloMode ? !soloClaimsParallel : agentShortfalls.length === 0
       const ok = missing.length === 0 && orderViolations.length === 0 && agentOk
         && (!claimed || runIdMatch) && (evidenceDir ? evidenceMissing.length === 0 : true) && !fpIssue
 

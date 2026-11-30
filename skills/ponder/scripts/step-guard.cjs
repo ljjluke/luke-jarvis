@@ -314,6 +314,9 @@ function after(step, agentCount, certainty) {
   var stNow = loadState();
   var soloNow = SOLO || !!(stNow && stNow.solo);
   if (soloNow) minimumAgents = 0; // SOLO：无子agent环境，按维度自模拟核验
+  // v0.15.25：SOLO 模式却报了 >0 的并行 agent 数 = 自相矛盾（SOLO 声明起不了子 agent，不可能真有并行）
+  // 记 solo_conflict 留痕——不阻断记录（防卡死），但 verify / jarvis_ponder_check 会据此判 FAIL 存疑。
+  var soloConflict = soloNow && parsedAgentCount > 0;
   if (parsedAgentCount < minimumAgents) {
     return {
       verdict: 'BLOCKED',
@@ -339,6 +342,7 @@ function after(step, agentCount, certainty) {
   // 记录
   state.completed.push(stdStep);
   state.agents[stdStep] = parsedAgentCount;
+  if (soloConflict) { if (!Array.isArray(state.solo_conflicts)) state.solo_conflicts = []; state.solo_conflicts.push(stdStep); }
   // 顺序记录（append-only）：completed 是集合、看不出顺序，sequence 可核验真实先后
   if (!Array.isArray(state.sequence)) state.sequence = [];
   state.sequence.push({
@@ -500,7 +504,12 @@ function verify(opts) {
     issues.push('未提供 evidenceDir——只核验了 step-guard 记录，**未核验阶段产出是否真实落盘**（建议传项目 .jarvis/ponder-runs/<run_id>/）');
   }
 
+  var soloConflicts = Array.isArray(state.solo_conflicts) ? state.solo_conflicts : [];
+  if (soloConflicts.length > 0) {
+    issues.push('SOLO 模式却报了并行 agent 数（矛盾阶段：' + soloConflicts.join('/') + '）——SOLO 声称起不了子 agent，就不可能真有并行；要么去掉 PONDER_SOLO=1 真起子 agent，要么如实报 0。');
+  }
   var ok = missing.length === 0 && orderViolations.length === 0 && (agentShortfalls.length === 0 || soloMode)
+    && soloConflicts.length === 0
     && (!claimed || runIdMatch) && (evidence ? evidence.missing.length === 0 : true);
 
   return {
@@ -518,6 +527,7 @@ function verify(opts) {
     sequence: seq,
     solo: !!soloMode,
     solo_notes: soloNotes,
+    solo_conflicts: Array.isArray(state.solo_conflicts) ? state.solo_conflicts : [],
     agent_shortfalls: agentShortfalls,
     agents: state.agents,
     certainties: state.certainties,

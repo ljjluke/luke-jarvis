@@ -5867,3 +5867,42 @@ test('auditStaleTasks（ticket 体系）：刚派活（<30min）→ 不误判', 
   const r = await auditStaleTasks(fs2, '/proj', PATH)
   assert.ok(!r.some((x) => x.includes('ticket-fresh')), '刚派活的单不能误判卡死')
 })
+
+// ── v0.15.25：SOLO 谎报——solo:true 却报达标并行 agent 数 = 自相矛盾 = FAIL ──
+test('jarvis_ponder_check：solo:true 却报达标 agent 数 → FAIL（探针那种"先报数字再靠SOLO放行"骗过账本）', async () => {
+  const def = TOOLS.find((t) => t.name === 'jarvis_ponder_check')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponder-solo-liar-'))
+  const ev = path.join(tmp, 'evidence')
+  fs.mkdirSync(ev, { recursive: true })
+  const STEPS = ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']
+  const KEYS = { interview: 'userProfile 五诊', shensi: 'stake premises', divergence: 'perspectives 共识', bagua: 'dimensions', plans: 'plans 方案', converge: 'survivors', score: 'scored_survivors', simulate: 'simulations', debate: '立论 排名', synthesis: '结论 风险' }
+  for (const s of STEPS) { const body = (KEYS[s] || '') + ' ' + ('实质内容 '.repeat(40)); fs.writeFileSync(path.join(ev, 'stage-' + s + '.json'), JSON.stringify({ stage: s, content: body })) }
+  fs.writeFileSync(path.join(ev, 'context.md'), '# ctx ' + ('内容 '.repeat(40)))
+  fs.writeFileSync(path.join(ev, 'end-state.md'), '# end ' + ('结论 '.repeat(60)))
+  // 关键：solo:true，但 agents 报了达标数字（bagua:8 等）= 自相矛盾
+  const st = { run_id: 'run_liar', completed: STEPS, solo: true, agents: { bagua: 8, plans: 5, score: 3, simulate: 3, debate: 3 }, sequence: STEPS.map((s, i) => ({ step: s, at: new Date(Date.now() + i * 1000).toISOString(), agents: 0 })) }
+  fs.writeFileSync(path.join(tmp, 'step-guard.cjson'), JSON.stringify(st))
+  try {
+    const r = await def.execute({ runId: 'run_liar', dataDir: tmp, evidenceDir: ev }, {})
+    assert.strictEqual(r.verdict, 'FAIL', 'SOLO 却报达标的并行数应 FAIL')
+    assert.ok(r.issues.some((i) => i.includes('SOLO 模式却报')), '应点名矛盾: ' + r.issues.join('|'))
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+})
+test('jarvis_ponder_check：真 SOLO（solo:true + agents 全 0 + 有产出）→ PASS（不误伤真降级）', async () => {
+  const def = TOOLS.find((t) => t.name === 'jarvis_ponder_check')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponder-solo-legit-'))
+  const ev = path.join(tmp, 'evidence')
+  fs.mkdirSync(ev, { recursive: true })
+  const STEPS = ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']
+  const KEYS = { interview: 'userProfile 五诊', shensi: 'stake premises', divergence: 'perspectives 共识', bagua: 'dimensions', plans: 'plans 方案', converge: 'survivors', score: 'scored_survivors', simulate: 'simulations', debate: '立论 排名', synthesis: '结论 风险' }
+  for (const s of STEPS) { const body = (KEYS[s] || '') + ' ' + ('实质内容 '.repeat(40)); fs.writeFileSync(path.join(ev, 'stage-' + s + '.json'), JSON.stringify({ stage: s, content: body })) }
+  fs.writeFileSync(path.join(ev, 'context.md'), '# ctx ' + ('内容 '.repeat(40)))
+  fs.writeFileSync(path.join(ev, 'end-state.md'), '# end ' + ('结论 '.repeat(60)))
+  const st = { run_id: 'run_legit', completed: STEPS, solo: true, agents: {}, sequence: STEPS.map((s, i) => ({ step: s, at: new Date(Date.now() + i * 1000).toISOString(), agents: 0 })) }
+  fs.writeFileSync(path.join(tmp, 'step-guard.cjson'), JSON.stringify(st))
+  try {
+    const r = await def.execute({ runId: 'run_legit', dataDir: tmp, evidenceDir: ev }, {})
+    assert.strictEqual(r.verdict, 'PASS', '真 SOLO（全 0+产出）应通过: ' + r.issues.join('|'))
+    assert.ok(!r.issues.some((i) => i.includes('SOLO 模式却报')), '不应误报矛盾')
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+})
