@@ -38,6 +38,11 @@ v0.15.18 已修 skill 同步与 UI 残留，但**还有一层更直接的根因*
    脚本只镜像 git 跟踪文件、跳过 `node_modules`/`web.bak-*`/`*.rollback-*`、幂等、以 inode 复核；
    接入 `setup` 第 3.6 步（设 `LUKE_JARVIS_REPO` 时实跑）。
    `deploy/README.md` 补「硬链接部署机制」一节，写明两条不能想当然的前提。
+6. **doctor 两处误报/噪音**：`@deepseek-ai/schemastery` 由全局 dsh 包提供时可正常解析，
+   但旧检查只查 `profiles/web/node_modules` 硬编码路径 → 误报「配置卡片不显示」
+   （且 `createRequire` 未导入，异常被 catch 吞成永久 FAIL）；
+   改为 `createRequire(profile 的 package.json).resolve()` 判定（与 DSH 实际加载一致），
+   并跳过 `web.bak-*` / `web.rollback-*` 备份 profile。
 
 验证：
 - `node scripts/sync-profile-preset.mjs --check`（当前 profile）→ ok / exit 0；
@@ -45,6 +50,7 @@ v0.15.18 已修 skill 同步与 UI 残留，但**还有一层更直接的根因*
   该段与正式 profile 语义一致（仅 YAML 折叠换行宽度不同，`>-` 折叠后等价）；
 - `setup --dry-run` 的 3.5 段输出 ok；`doctor` 显示"内联 preset 与 bundle 一致"；
 - 旧版临时 HOME 下 `doctor` 正确 FAIL 并给出 `npx luke-jarvis setup --profile web`；
+- `doctor` 全部通过（FAIL 计数 0，含 schemastery 真实可解析判定）；
 - 全量测试 674/674（新增 3 条 preset-sync 回归测试）；
 - 重启 dsh-web：active、NRestarts=0、3080 监听、无启动错误、/jarvis-wings 200、
   /api/jarvis/state 200/0.53s；进程启动时间晚于修复时间（确认加载的是新文件）。

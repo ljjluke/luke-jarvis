@@ -23,6 +23,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PKG = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'))
@@ -290,6 +291,7 @@ async function doctor() {
   // 原版 DSH 不会仅凭 host Config 自动生成设置 UI——两件套缺一不可。
   step('设置面板（内置插件 → 配置卡片）')
   for (const name of profiles) {
+    if (/^(node_modules|.*\.bak-.*|.*\.rollback-.*)$/.test(name)) continue   // 跳过聚合目录与备份/回滚 profile
     const entry = path.join(PROFILES_DIR, name, 'node_modules/luke-jarvis/src/host/plugin.js')
     if (!fs.existsSync(entry)) continue
     try {
@@ -326,9 +328,20 @@ async function doctor() {
       // schemastery 是插件 Config schema 的 peer 依赖。profile 若设 autoInstallPeers:false
       // （superagent 就是），`dsh plugin add` 不会自动装它 → 插件 host 侧 import 失败 →
       // 配置卡片不显示，而 dsh 只会记一句 skipping bundle。先于下面的 try 检查，给明确指引。
-      const smPkg = path.join(PROFILES_DIR, name, 'node_modules/@deepseek-ai/schemastery/package.json')
-      if (!fs.existsSync(smPkg)) {
-        fail(`${name}: 缺 @deepseek-ai/schemastery（插件 Config schema 的 peer 依赖）——设置里的配置卡片不会显示。修复：cd ${PROFILES_DIR}/${name} && pnpm add @deepseek-ai/schemastery`)
+      // 用 require.resolve 判定（与 DSH 实际加载方式一致）。实测 schemastery 常由全局
+      // dsh 包的 node_modules 提供（如 /root/.nvm/.../dsh/node_modules/@deepseek-ai/schemastery），
+      // 不在 profile 的 node_modules 下——只查硬编码路径会误报「配置卡片不会显示」。
+      let smOk = false
+      try {
+        const req = createRequire(path.join(PROFILES_DIR, name, 'package.json'))
+        smOk = !!req.resolve('@deepseek-ai/schemastery')
+      } catch { smOk = false }
+      if (!smOk) {
+        // 兜底：也接受 profile 内显式安装
+        smOk = fs.existsSync(path.join(PROFILES_DIR, name, 'node_modules/@deepseek-ai/schemastery/package.json'))
+      }
+      if (!smOk) {
+        fail(`${name}: 无法解析 @deepseek-ai/schemastery（Config schema 的 peer 依赖）——配置卡片不显示。修复：cd ${PROFILES_DIR}/${name} && pnpm add @deepseek-ai/schemastery`)
         continue
       }
       ok(`${name}: 配置卡片两件套完整（volatile Config + client 半）——设置 → 内置插件 → luke-jarvis 应可见`)
