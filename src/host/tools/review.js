@@ -154,7 +154,7 @@ export const REVIEW_TOOLS = [
   {
     name: 'jarvis_member_brief',
     description:
-      '成员开工须知生成器（**派活必带**——lyj 教训：jarvis 协议只在 captain 会话里、成员会话看不到协议全文，结果整个项目 35 个会话里只有 CEO 一个真跑了 ponder，猎头/各专家 0 次；CEO 那 30 个子 agent 是"他一个人的思考过程"，不等于"各角色独立视角"）——**captain/CEO 每次派活（create_task 描述 或 send_message）必须把本工具生成的须知原文附上**，成员才知道：开工前先按自己的角色卡跑 ponder 满血十阶段（而不是等着被指挥）、怎么在**没有 skill 工具**的成员环境里照样跑（直接用 bash 调 step-guard + 读 stages/*.json）、产出要回传 run_id/dataDir/evidenceDir 供核验、以及黑板/问题上行三件套/资源上报/回报格式等协议要点。不附须知 = 成员退回"执行手"模式（只照消息干活、不做独立判断）= 全公司只有 CEO 一个有脑子的缺陷。',
+      '成员开工须知生成器（**派活必带**——lyj 教训：jarvis 协议只在 captain 会话里、成员会话看不到协议全文，结果整个项目 35 个会话里只有 CEO 一个真跑了 ponder，猎头/各专家 0 次；CEO 那 30 个子 agent 是"他一个人的思考过程"，不等于"各角色独立视角"）——**captain/CEO 每次派活（create_task 描述 或 send_message）必须把本工具生成的须知原文附上**，成员才知道：开工前先按自己的角色卡跑 ponder 满血十阶段（而不是等着被指挥）、怎么跑（**优先用 skill 工具加载 ponder**；成员若没有 skill 工具，才退化为 bash 直调 step-guard.cjs + 读 stages/*.json——先探测再用，别默认自己没有）、产出要回传 run_id/dataDir/evidenceDir 供核验、以及黑板/问题上行三件套/资源上报/回报格式等协议要点。不附须知 = 成员退回"执行手"模式（只照消息干活、不做独立判断）= 全公司只有 CEO 一个有脑子的缺陷。',
     parameters: {
       type: 'object',
       properties: {
@@ -206,7 +206,7 @@ export const REVIEW_TOOLS = [
         const protocolRefresh = [
           '【协议刷新 · 贾维斯】你所在工作区已升级到新版 jarvis——以下是升级后的成员协议（与你的角色卡不冲突，是新增的团队级约束），请立即纳入你的工作方式：',
           '① **深度思考（ponder 十阶段，可用资源不是闸）**：要做判断时（分析需求/方案决策/难点定位/返工根因/分歧/变更影响/收口判定/回应质疑）值得用它跑一轮（interview→shensi→divergence→bagua→plans→converge→score→simulate→debate→synthesis）；**开工推演人人必做**（审题→≥3 方案→择优→复盘，结果进第一份回报，不分赌注档）。插件不校验、不记录——交付里体现得出思考（反方攻击/失效边界/置信度）就行。',
-          '② ponder 执行：export PONDER_DATA_DIR=<项目>/.jarvis/ponder-runs/<run_id>/ → 成员会话再加 export PONDER_SOLO=1（成员是 depth-1 子agent 起不了孙agent，SOLO=主线程按 stages/<阶段>.json 逐维度自模拟独立成文）→ node <ponder技能>/scripts/step-guard.cjs init "<问题>" → 逐阶段 before/after → verify 自检 → 回报 run_id+dataDir+evidenceDir（派活方用 jarvis_ponder_check 核验：顺序/完整性/产出文件；SOLO run 的 agent 数按 0 核验不算缺陷）。',
+          '② ponder 执行（**第一优先：有 skill 工具就 `skill(ponder)` 加载**，按十阶段跑；没有 skill 才走下面 bash 路径）：export PONDER_DATA_DIR=<项目>/.jarvis/ponder-runs/<run_id>/ → 成员会话再加 export PONDER_SOLO=1（成员是 depth-1 子agent 起不了孙agent，SOLO=主线程按 stages/<阶段>.json 逐维度自模拟独立成文）→ node <ponder技能>/scripts/step-guard.cjs init "<问题>" → 逐阶段 before/after → verify 自检 → 回报 run_id+dataDir+evidenceDir（派活方用 jarvis_ponder_check 核验：顺序/完整性/产出文件；SOLO run 的 agent 数按 0 核验不算缺陷）。',
           '③ 黑板即真相：问题/发现/决策/风险/阻塞/接口变更/资源需求 → jarvis_board 写公屏；资源需求（尤其只有客户能给的）必须上公屏闭环。',
           '④ 问题上行三件套：绕不开/无法抉择 → jarvis_escalate（问题+已尝试+风险细节+需决策什么），缺项打回。',
           '⑤ 卡住限时上报：同一问题约20-30分钟无进展必须上报；生产操作卡住立即上报。',
@@ -371,7 +371,8 @@ export const REVIEW_TOOLS = [
         '6. 置信度：高/中/低 + 一句理由（信息不足就写低，不许硬装高）',
         '7. 未提及细节/盲点：<你主动挖出的"需求没说但客户会在意"的点>',
         '8. 阻塞/风险：<有则写：卡在哪+已试什么+要谁给什么+预计何时给；无则写"无">',
-        '（如跑过 ponder：附 run_id=<...> | dataDir=<...> | evidenceDir=<...>——可溯源，但不是必填门槛）',
+        '9. ponder 核验（**standard/complex 档必填，缺此项按未完成打回**）：贴 `step-guard.cjs verify` 的原始输出（须含 verdict=PASS 与十阶段清单）。格式示例：`verify: PASS | completed=10/10 | run_id=run_xxx`。easy-direct 档填 `skipReason=difficulty=easy`。',
+        '   —— 为什么要贴原始输出：captain 用 jarvis_ponder_check 核验时读的是 step-guard 状态文件，但**收口闸要看到"你真的跑过并自检过"的证据**；只有 run_id 不足以证明按序跑全十阶段（completed 是集合，看不出顺序）。',
         '```',
         '- **为什么是这几段**：4/5/6 就是 ponder 真正产出的东西（对抗、边界、置信度）。插件不查你跑没跑某个步骤，但**交付物里看不出这三样 = 思考没发生**——用产物证明思考，不用调用记录证明。',
         '- **声称"已完成/已改好"之前，先自己回看产物确认它真的变了且符合要求**（文件读回/看 diff；改在副本/备份上=没改）；没成功就如实说没成功。',
@@ -401,7 +402,7 @@ export const REVIEW_TOOLS = [
         mustRunPonder: false,
         cardPath: card ? card.relPath : '',
         cardMissing: !card,
-        sendsBack: ['runId', 'dataDir(PONDER_DATA_DIR)', 'evidenceDir(阶段产出目录)', '交付物路径', '阻塞/风险'],
+        sendsBack: ['runId', 'dataDir(PONDER_DATA_DIR)', 'evidenceDir(阶段产出目录)', 'verifyPASS(step-guard verify 原始输出，须含 verdict=PASS)', '交付物路径', '阻塞/风险'],
         // 缺卡时 verdict 必须**第一句就说**——调用方（CEO/模型）常只读 verdict 不读 brief 正文，
         // 把提示埋在正文里等于没提。用户实测「看不到蒸馏角色」就是只看到了一句"已生成须知"。
         verdict: card
@@ -750,7 +751,9 @@ export const REVIEW_TOOLS = [
         evidenceMissing,
         issues,
         action: (ok
-          ? '✅ 核验通过：十阶段按序完整执行、子 agent 数达标' + (evidenceDir ? '、阶段产出齐全' : '（本次未核验产出文件，建议下次带 evidenceDir）')
+          ? (soloMode
+            ? '✅ 核验通过（SOLO 自模拟）：十阶段按序完整执行' + (evidenceDir ? '、阶段产出齐全' : '（本次未核验产出文件，建议下次带 evidenceDir）') + '——成员是 depth-1 子会话，按 stages/*.json 逐维度自模拟，不要求子 agent 数'
+            : '✅ 核验通过：十阶段按序完整执行、子 agent 数达标' + (evidenceDir ? '、阶段产出齐全' : '（本次未核验产出文件，建议下次带 evidenceDir）'))
           : '⛔ 打回：不许把"声称已完成"当"已深度思考"——要求该角色补齐缺失阶段/按其隔离目录重跑并留下顺序记录与阶段产出，再交核验')
           // 未声称 run_id 时 runIdMatch=false 不代表核验失败，必须说清楚，否则调用方会误判
           + (runIdMatch === null ? '（注意：本次调用未传 runId，runIdMatch=false 表示"无法比对"而非"不匹配"）' : ''),

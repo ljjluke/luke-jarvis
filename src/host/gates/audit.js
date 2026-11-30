@@ -291,6 +291,8 @@ export async function checkPonderVerify(fsSvc, projectDir, path, owned) {
     if (teamsRaw === null) return missing
     const teams = owned && owned.size ? teamsRaw.filter((n) => owned.has(String(n))) : teamsRaw
     const completedMemberTasks = []
+    // v0.15.16：任务 → 成员回报摘要（用于校验回报里是否贴了 verify 证据）
+    const reportEvidence = new Map()
     for (const t of teams) {
       try {
         const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(t), 'team.json'))
@@ -328,7 +330,12 @@ export async function checkPonderVerify(fsSvc, projectDir, path, owned) {
           if (!who || who === 'captain' || who === 'CEO') continue
           const id = String(t.id || '')
           if (!id || exempt.has(id)) continue
-          if (!completedMemberTasks.includes(id)) completedMemberTasks.push(id)
+          if (!completedMemberTasks.includes(id)) {
+            completedMemberTasks.push(id)
+            // v0.15.16：记录该单的回报摘要，供下面校验"成员有没有贴 verify 证据"
+            const rpt = (asg.report && asg.report.summary) || ''
+            reportEvidence.set(id, String(rpt))
+          }
         } catch {}
       }
     } catch {}
@@ -349,6 +356,24 @@ export async function checkPonderVerify(fsSvc, projectDir, path, owned) {
     const normId = (x) => String(x || '').trim().toLowerCase()
       .replace(/^ticket-m?/, '').replace(/^task-/, '').replace(/^t\.?/, '')
     const passedNorm = new Set([...passed].map(normId))
+    // v0.15.16③：成员回报是否贴了 step-guard verify 证据（"只有自述"必须能被发现）
+    // 但**已有 PASS 核验记录的单不再要求**（captain 用 jarvis_ponder_check 独立核验过，
+    // 比成员自述更可靠；否则已补记录的项目会被永久卡死）。
+    // 证据形态：verdict=PASS / completed=N/10 / run_id=… / SOLO 说明 任一出现即视为已贴。
+    try {
+      const noEvidence = []
+      for (const id of completedMemberTasks) {
+        if (passed.has(String(id))) continue   // 已有 PASS 记录 → 跳过
+        const rpt = reportEvidence.get(id) || ''
+        if (!rpt) { noEvidence.push(id + '（回报为空）'); continue }
+        const hasEvidence = /verdict\s*[:=]\s*PASS|completed\s*[:=]\s*\d+\s*\/\s*10|run_id\s*[:=]\s*run_|verify\s*[:=]\s*PASS|ten stages|十阶段.*PASS/i.test(rpt)
+        if (!hasEvidence) noEvidence.push(id)
+      }
+      if (noEvidence.length > 0) {
+        missing.push(`成员回报缺 ponder verify 证据：${noEvidence.length}/${completedMemberTasks.length}（${noEvidence.slice(0, 5).join('、')}）——成员须知第 9 条要求回报贴 step-guard verify 的原始输出（须含 verdict=PASS 与十阶段清单）；只有 run_id 或"我跑过了"不算证据。下一步：让该成员重发回报时带上 verify 输出，或 captain 用 jarvis_ponder_check 核验后留 PASS 记录。`)
+      }
+    } catch { /* 校验异常不阻断 */ }
+
     const unverified = completedMemberTasks.filter((id) => {
       const n = normId(id)
       if (passedNorm.has(n)) return false
