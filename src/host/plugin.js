@@ -562,6 +562,39 @@ export const name = 'luke-jarvis'
 
 export function apply(ctx, config) {
     setRuntimeContext(ctx)
+    // v0.15.18 根治：插件升级后自动同步 ~/.dsh/skills/jarvis/SKILL.md。
+    // 实测该文件停在 10-23 的旧版（31 处 agent_teams_ 引导），而 agent_teams 工具
+    // 已在 v0.15.7 移除 → 模型被教着调不存在的工具 → "unknown tool" 死循环。
+    // 为什么不靠 `npx luke-jarvis setup`：它遇到已存在文件会 skip（且升级后没人跑它）。
+    try {
+      const fsx = _require('node:fs')
+      const pathx = _require('node:path')
+      const osx = _require('node:os')
+      const pkgRoot = pathx.resolve(pathx.dirname(new URL(import.meta.url).pathname), '..', '..')
+      const srcSkill = pathx.join(pkgRoot, 'skills', 'jarvis.md')
+      const dshHome = String(process.env.DSH_HOME || pathx.join(osx.homedir(), '.dsh'))
+      const destSkill = pathx.join(dshHome, 'skills', 'jarvis', 'SKILL.md')
+      if (fsx.existsSync(srcSkill)) {
+        let needSync = false
+        try {
+          const a = fsx.readFileSync(srcSkill, 'utf8')
+          const b = fsx.existsSync(destSkill) ? fsx.readFileSync(destSkill, 'utf8') : ''
+          needSync = a !== b
+        } catch { needSync = true }
+        if (needSync) {
+          try {
+            fsx.mkdirSync(pathx.dirname(destSkill), { recursive: true })
+            if (fsx.existsSync(destSkill)) {
+              try { fsx.copyFileSync(destSkill, destSkill + '.bak-skill-sync') } catch { /* 备份失败不阻断 */ }
+            }
+            fsx.copyFileSync(srcSkill, destSkill)
+            console.log('[jarvis] skill 已同步到 ' + destSkill + '（插件内版本为准）')
+          } catch (e) {
+            console.warn('[jarvis] skill 同步失败（不阻断）：' + String((e && e.message) || e))
+          }
+        }
+      }
+    } catch { /* skill 同步失败绝不能阻断插件加载 */ }
     // 设置面板配置落定（volatile 字段是 { get() } 引用：绑定实时 getter，面板保存即生效；
     // 测试/旧运行时的裸值走同一桥，非法值忽略，与旧语义一致）
     try {

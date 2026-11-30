@@ -6,6 +6,137 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.18] - 2026-11-30
+
+### 升级后 skill 不同步导致工具死循环 + UI 冲突残留清理
+
+**1) skill 自动同步（`plugin.js` 的 `apply()`）**
+- 实测 `~/.dsh/skills/jarvis/SKILL.md` 停在 10-23 的旧版：211KB、31 处 `agent_teams_` 引导，
+  而 `agent_teams` 工具已在 0.15.7 移除 → 模型被教着调不存在的工具 → `unknown tool` 反复报错。
+- 根因两层：`setup` 遇到已存在文件直接 skip；升级（git pull）后没人跑 setup。
+- 修法：`apply()` 开头比对插件内 `skills/jarvis.md` 与目标文件内容，不一致即覆盖（备份 `.bak-skill-sync`），失败只记警告不阻断加载。
+
+**2) `webui/jarvis-v2-wings.html` 含第二份完整 HTML 文档（git stash 冲突残留）**
+- 文件里有两个 `<!doctype html>`，第二份是旧版（6 个 CSS 假人、全局服务巡检、72%、密钥轮换），
+  末尾还有未清理的冲突标记 `>>>>>>> Stashed changes`。
+- 同一 document 内 id 重复定义 → 实际渲染的是后出现的旧版，是"团队一览画面是假的"的最后一层根因。
+- 修法：截断到第一份正确页面（3972 → 2822 行）。
+
+**3) 第 26 行 3353 字符 CSS 自绘假人残留**
+- `.worker-model`/`.worker-head`/`.worker-body`/`.person .speech-bubble` 及 5 个 keyframes 在团队一览改
+  PixOffice iframe 后已无任何引用（实际 class 引用数 0），仅剩样式定义。
+- 保留行尾仍在用的 `.office-empty`，其余整段删除。
+
+**4) `webui` 文件硬链接断裂**
+- 仓库与 profile 副本各自 links=1（不同 inode），改仓库不会同步到运行时——部署陷阱。
+- `ln -f` 重建，校验 inode 一致、links=2。
+
+## [0.15.17] - 2026-11-30
+
+### `/api/jarvis/state` 超时——dshSubagents 扫 1207 个会话要 28 秒
+
+- scan 工作区 1207 个会话转录（合计 1228MB，单个最大 171MB），逐个解压 → `buildSnapshot` 28.6 秒 → 接口超时。
+- 三重预算：只扫最近 24 个（UI 本就只展示 20 条）、跳过 >16MB、总耗时 2.5 秒，被跳过数记 `out.skipped`。
+- 实测 28.6 秒 → 0.99 秒。
+
+## [0.15.16] - 2026-11-30
+
+### 修正三处 ponder 认知与强制执行
+
+- 成员环境没有 skill 工具时的引导文案改为「优先用 skill 加载 ponder，确实没有才退 bash」；
+- 输出契约补第 9 项：必须给出 verify 的实际输出；
+- `jarvis_ponder_check` 增加 `verifyPASS` 校验，核验报告证据（`checkPonderVerify` 新增 `reportEvidence`，已有 PASS 记录的单据豁免）。
+
+## [0.15.15] - 2026-11-29
+
+### 团队一览 3D 画面成员与蒸馏卡对不上
+
+- 历史团队目录污染 + 无卡角色混入：按活跃度（7 天）过滤旧团队，`cards/` 作为唯一事实源，最终裁掉无卡角色；
+- 显示名取卡片文件名。
+
+## [0.15.14] - 2026-11-28
+
+### 画面 6 人 vs 实际 4 人——同一员工两套记录未按角色归一去重
+
+- 同一人被记录成两种角色写法（`总经理（数据安全产品线 CEO，影子：范渊）` vs `总经理`）；
+- 增加 `roleKeyOf` + `jobKeyOf` 归一（别名表：CEO/总经理/总裁/老板/负责人 → ceo；猎头/招聘总监 → headhunter）。
+
+## [0.15.13] - 2026-11-28
+
+### 任务引用完整性——员工截断后任务仍指向被裁员工，上游拒帧
+
+- 员工列表按上限截断后，任务 `assigneeId` 仍指向被裁员工 → 上游 `superRefine` 校验失败、整帧拒绝；
+- 修法：过滤掉 assignee 不在存活员工集内的任务。
+
+## [0.15.12] - 2026-11-28
+
+### 「等待后端初始化办公室」——帧被上游 zod strict 整帧拒绝
+
+- 三层原因：帧外层 `seq` 不在 schema 内；严格 schema 拒绝 `status/currentWork/congested/progressLine/persona/taskId/seatInfo`；任务引用已丢弃员工。
+- 修法：员工/任务按白名单投影（`id/sceneActorId/name/role/online`），`seq`/`seatInfo` 改为非枚举属性附加。
+
+## [0.15.11] - 2026-11-28
+
+### 3D 画面空白再修一层——bundle 硬编码 `workspace: true`
+
+- 上游 bundle 写死 `connect({ workspace: true })` → relay 收到 `?workspace=1`；
+- relay 解析 `?workspace=` 后增加 Referer 兜底还原真实工作区。
+
+## [0.15.10] - 2026-11-28
+
+### 收口闸两处永久性误报
+
+- 已作废单据被误判为未完成；
+- `pre` 占位文案（"差异清单已销项..."）永不清除 → 改为显式丢弃该占位项。
+
+## [0.15.9] - 2026-11-28
+
+### 根治 ponder 核验误判与团队一览双账本矛盾
+
+- ponder SOLO（深度 1 成员子代理）模式下不再要求子代理齐全；
+- 团队一览：jarvis 事实（cards/tickets/STATUS/exec-map）合并进单一团队，按 `roleKey`/`taskKeyOf` 去重；
+- 校验改读 `.jarvis/tickets` 中已结束单据，仅 `completed|merged` 计入。
+
+## [0.15.8] - 2026-11-28
+
+### 3D 场景接真实员工——`relayUrl` 空串导致退回 demo 花名册
+
+- `relayUrl: ''` 为 falsy → 上游回退到内置 demo 花名册；改 `'/'`。
+
+## [0.15.7] - 2026-11-28
+
+### 从全局 patch 移除 agent-teams 插件（`93170a2`）+ 建队前置检查放行（`4566f45`）
+
+- `profile/cordis.patch.yml` 的 3 处 agent-teams 挂载 `disabled: true`；
+- 建队工具 `agent_teams_create` 不再被"无团队"前置检查误拦（否则永远建不了第一支队）；
+- `inject` 补 `subagents`（执行器需要）。
+
+> 注：`4566f45` 未单独 bump 版本号，与 `93170a2` 同属 0.15.7。
+
+## [0.15.6] - 2026-11-27
+
+### 用 systemd 管 dsh-web + 启动前端口预检
+
+- `Restart=always` + `ExecStartPre=/usr/local/bin/dsh-web-preflight`（等待 20 秒端口释放，显式失败）；
+- 此前服务自 11-19 起实际未托管，跑在孤儿 `setsid` 进程上，EADDRINUSE 反复重启失败。
+
+## [0.15.5] - 2026-11-27
+
+### 团队一览接真实事实源——`.jarvis/cards+tickets` 而非 `.agent-teams`
+
+- 新增 `state/jarvis-facts.js`：从 cards / tickets / STATUS.md / exec-map 推导员工与任务；
+- 空态原因显式给出，不再显示合成内容。
+
+## [0.15.4] - 2026-11-27
+
+### 工具返回值 lossless 归一 + 嵌套调用改 DSH batch 契约
+
+- `jarvis_ticket` 报 "value is not lossless JSON"：`open()` 把 `mandate.by/gate`、`meta`、`origin` 以 `undefined` 写出；
+- 修法：条件赋值 + 新增 `tools/contract.js` 的 `sanitizeToolValue`（`undefined` 剥离、`NaN`→null、`-0`→0、`Date`→ISO、循环→`'[Circular]'`）；
+- 嵌套工具调用 `toolsSvc.execute` 签名错误导致 "Tool batch execution failed" → `invokeNestedTool` 改为 DSH `ToolBatchInput` 契约。
+
+> 附带：`cdef201` 防止存储文件名双后缀（`需求规格-x.md.md` → `需求规格-x.md`），无独立版本号。
+
 ## [0.15.3] - 2026-11-12
 
 ### 上游 7 提交（自主找活 / 自建执行器 / GC / 权限钉扎 / 全程思考 / 动态页）+ 后续 10 提交
