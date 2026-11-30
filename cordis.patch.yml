@@ -18,13 +18,23 @@
 #   反复重试、浪费大量回合。用户实测（2026-11-27/28）反复出现该错误。
 #   **这是工具层的引导错误，改 persona/skill 文案拦不住**（工具在清单里，模型就会用）。
 #
-# ⚠️ 原先这里配的 memberMaxDepth: 2 是为了让成员能起子 agent 跑 ponder 八卦镜/辩论。
-#   现已不需要：成员是 depth-1 子会话，ponder 按 PONDER_SOLO=1 逐维度自模拟
-#   （见 tools/review.js 的成员须知与 jarvis_ponder_check 的 SOLO 口径），
-#   把 SOLO run 的 agent 数按 0 核验——不依赖任何 delegation 深度配置。
+# ⚠️ ponder 并行深度（v0.15.21）：DSH 子代理深度上限全局默认=1，成员本身是 depth-1，
+#   物理上起不了孙 agent → ponder 只能 SOLO（主线程逐维度自模拟），发散不并行。
+#   用户定调「启用真并行」→ 下面给全局 subagent 服务把 maxDepth 提到 2：
+#     captain(depth0) → 成员(depth1) → 成员起的孙 agent(depth2)，2 ≤ 2 通过。
+#   memberMaxDepth: 2（agent-teams 已停用，此处仅留档）；真正生效的是 subagent.maxDepth。
+#   成员预设的 tool-subagent 未单独配 maxDepth → 继承此全局值 → 成员能起并行子 agent。
+#   代价：每个成员可再开多个子会话，token 成本与失控面上升（仅对高价值 ponder 发散值得）。
 - insert:
     - id: jarvis-core
       name: luke-jarvis
+    # 全局 subagent 服务覆盖（dsh-base 默认 maxDepth=1 → 提到 2，让成员能起孙 agent 跑真并行 ponder）
+    # ⚠️ 这是全包单一事实源：装此包的部署都生效，无需在 profile 里再手工重复（重复定义虽被 patcher 合并，
+    #    但会造成 dump 三重来源难排查，profile 那份应删掉）。
+    - id: subagent
+      name: '@deepseek-ai/dsh-subagent'
+      config:
+        maxDepth: 2
 
 # >>> presets:auto（由 scripts/build-preset-patches.mjs 生成，勿手改）
 - insert:

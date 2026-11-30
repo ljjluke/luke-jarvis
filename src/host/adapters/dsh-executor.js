@@ -313,7 +313,7 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
       ...(needsPonder ? [
         `- 若本单已开始跑 ponder：run_id 与 PONDER_DATA_DIR 应记在 ${statusPath} 里`,
         `  （压缩后忘了就查 STATUS.md；核验时 captain 要 run_id + dataDir + taskId 三样）`,
-        `- 成员会话必须 export PONDER_SOLO=1（depth-1 子 agent 起不了孙 agent）`,
+        `- 成员会话有 subagent 权限（本环境 maxDepth=2）：ponder 发散阶段优先用原生 subagent 真并行（bagua≥8/plans≥5/debate≥3）；确实起不了子 agent时（如裸环境 maxDepth=1）才 export PONDER_SOLO=1 走逐维度自模拟——两者都必须在记录里如实标注`,
       ] : []),
       `- 你的进度应写在：${statusPath}（若中断过，先读这个文件恢复上下文）`,
       `- 交付物目录：.jarvis/outputs/${ticket && ticket.id || '?'}/`,

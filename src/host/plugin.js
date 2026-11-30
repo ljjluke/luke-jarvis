@@ -571,29 +571,44 @@ export function apply(ctx, config) {
       const pathx = _require('node:path')
       const osx = _require('node:os')
       const pkgRoot = pathx.resolve(pathx.dirname(new URL(import.meta.url).pathname), '..', '..')
-      const srcSkill = pathx.join(pkgRoot, 'skills', 'jarvis.md')
       const dshHome = String(process.env.DSH_HOME || pathx.join(osx.homedir(), '.dsh'))
-      const destSkill = pathx.join(dshHome, 'skills', 'jarvis', 'SKILL.md')
-      if (fsx.existsSync(srcSkill)) {
-        let needSync = false
+      // v0.15.21：原先只同步 jarvis skill，~/.dsh/skills/ponder 整目录从不更新（实测停在旧副本，
+      // ponder 十阶段契约/键名要求改了也不生效 → 成员按旧契约产出 → 判定器误判）。
+      // 改为「逐文件内容比对 + 目录递归同步」：单文件技能 + 多文件技能目录都覆盖。
+      const syncOne = (srcFile, destFile) => {
         try {
-          const a = fsx.readFileSync(srcSkill, 'utf8')
-          const b = fsx.existsSync(destSkill) ? fsx.readFileSync(destSkill, 'utf8') : ''
-          needSync = a !== b
-        } catch { needSync = true }
-        if (needSync) {
+          if (!fsx.existsSync(srcFile)) return
+          let need = true
           try {
-            fsx.mkdirSync(pathx.dirname(destSkill), { recursive: true })
-            if (fsx.existsSync(destSkill)) {
-              try { fsx.copyFileSync(destSkill, destSkill + '.bak-skill-sync') } catch { /* 备份失败不阻断 */ }
-            }
-            fsx.copyFileSync(srcSkill, destSkill)
-            console.log('[jarvis] skill 已同步到 ' + destSkill + '（插件内版本为准）')
-          } catch (e) {
-            console.warn('[jarvis] skill 同步失败（不阻断）：' + String((e && e.message) || e))
-          }
-        }
+            const a = fsx.readFileSync(srcFile, 'utf8')
+            const b = fsx.existsSync(destFile) ? fsx.readFileSync(destFile, 'utf8') : ''
+            need = a !== b
+          } catch { need = true }
+          if (!need) return
+          fsx.mkdirSync(pathx.dirname(destFile), { recursive: true })
+          if (fsx.existsSync(destFile)) { try { fsx.copyFileSync(destFile, destFile + '.bak-skill-sync') } catch { /* ignore */ } }
+          fsx.copyFileSync(srcFile, destFile)
+        } catch (e) { console.warn('[jarvis] skill 同步单文件失败（不阻断）：' + String((e && e.message) || e)) }
       }
+      // 递归把一个技能目录里的每个文件同步到 dest（保留相对结构）
+      const syncDir = (srcDir, destDir, relBase) => {
+        try {
+          for (const ent of fsx.readdirSync(srcDir, { withFileTypes: true })) {
+            const sp = pathx.join(srcDir, ent.name)
+            const dp = pathx.join(destDir, ent.name)
+            if (ent.isDirectory()) syncDir(sp, dp, relBase)
+            else syncOne(sp, dp)
+          }
+        } catch (e) { console.warn('[jarvis] skill 同步目录失败（不阻断）：' + String((e && e.message) || e)) }
+      }
+      // ① jarvis 单文件
+      const jarvisSrc = pathx.join(pkgRoot, 'skills', 'jarvis.md')
+      const jarvisDest = pathx.join(dshHome, 'skills', 'jarvis', 'SKILL.md')
+      syncOne(jarvisSrc, jarvisDest)
+      // ② ponder 整目录（SKILL.md + stages/ + engine/ + scripts/ + resources/ + references/）
+      const ponderSrc = pathx.join(pkgRoot, 'skills', 'ponder')
+      const ponderDest = pathx.join(dshHome, 'skills', 'ponder')
+      if (fsx.existsSync(ponderSrc)) syncDir(ponderSrc, ponderDest, '')
     } catch { /* skill 同步失败绝不能阻断插件加载 */ }
     // 设置面板配置落定（volatile 字段是 { get() } 引用：绑定实时 getter，面板保存即生效；
     // 测试/旧运行时的裸值走同一桥，非法值忽略，与旧语义一致）

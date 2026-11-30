@@ -6,6 +6,41 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.21] - 2026-11-30
+
+### ponder 判定器假阴性 + 成员真并行启用 + ponder 技能不同步
+
+第三方复盘指出「成员没跑 ponder / 收口被卡 / 全员被压成单人档」，逐条核实后实情与原判不同：
+
+**① debate/synthesis 判定器假阴性（真缺陷）**
+- `jarvis_ponder_check` 的 `EXPECT_KEYS` 里 debate/synthesis **只认英文键**（ranked/debate_summary/recommendation/conclusion），
+  而其余 8 阶段早已含中文键容错。T9/T10 产出内容充实、质量高，但 debate/synthesis 用了中文键（立论/排名/结论/风险）
+  → 被判「空壳」FAIL。这是判定器假阴性，不是成员没干活（对比：已 PASS 的 run 都用英文键）。
+- 修：EXPECT_KEYS 给 debate/synthesis 加中文键别名（中英皆可），配合既有 size>200 + 关键字段存在判实质；
+  空壳中文键仍判 FAIL（回归测试双向覆盖：中文键实质→PASS、中文键空壳→FAIL）。
+
+**② ponder 技能目录从不随插件更新（真缺陷）**
+- v0.15.18 的 apply 自动同步只同步 `jarvis` 单文件，`~/.dsh/skills/ponder` 整目录（SKILL.md+stages/+engine/+scripts/）从不更新
+  → ponder 契约/键名要求改了也不生效 → 成员按旧契约产出 → 误判。
+- 修：apply 改为「逐文件内容比对 + 目录递归同步」，jarvis 单文件 + ponder 整目录都覆盖；重启即校验并留 .bak。
+
+**③ 成员真并行（用户定调「提升到 depth≥2，启用真并行」）**
+- DSH 子代理深度上限全局默认=1（`dsh-subagent` schema default(1)），成员本身是 depth-1 → 物理上起不了孙 agent → ponder 只能 SOLO。
+- 修：bundle patch（单一事实源）给全局 `subagent` 服务配 config.maxDepth: 2 → captain(depth0)→成员(depth1)→孙(depth2) 2≤2 通过；
+  成员预设 tool-subagent（spawn，具备 depthLimit 能力）未单独配 maxDepth → 继承全局 2。
+- 引导同步改：executor memberResumeHint + review.js 三处从「必须 SOLO」改为「优先真并行（bagua≥8/plans≥5/debate≥3），
+  确实起不了子 agent 才 SOLO」，消除「以为自己不能」的误导。
+- 代价（如实标注）：每成员可再开多个子会话，token 成本与失控面上升；仅对高价值 ponder 发散值得。
+- 去冗：仓库 patch 与生产 profile 原本各自加过 subagent 覆盖 → dump 三重定义；收敛为 bundle 单一定义，删 profile 手工重复。
+
+验证：
+- `--dump-config`：subagent 带 maxDepth: 2（上游 dsh-base 的无 config 定义被覆盖）；服务重启无 duplicate/error、NRestarts=0、3080 监听；
+- 深度边界单元证明：maxDepth=2 时成员(depth1)起孙(depth2) 放行（maxDepth=1 时拒绝）；
+- T9/T10 用真实 jarvis_ponder_check 判定（改后）→ PASS、evidenceMissing=0、记录已落 .jarvis/docs/ponder-verify/（taskId=ticket-mx2sddiw3/mx2sthyn5）；
+- checkPonderVerify（收口闸）对 dba 工作区 missing=0（T9/T10 不再被判「ponder 核验缺失」）；
+- ponder 技能重启后 md5 与仓库一致、含新契约、旧副本备份；
+- 全量测试 676/676（新增 2 条中文键回归）；doctor FAIL=0；wings/state 200。
+
 ## [0.15.20] - 2026-11-30
 
 ### preset-jarvis-captain 重复注册 —— DSH 抛 "Duplicate agent preset"（真正根因）

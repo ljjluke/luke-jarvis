@@ -1629,6 +1629,54 @@ test('jarvis_ponder_check：run_id 不匹配（状态被别的 run 覆盖）→ 
   fs.rmSync(tmp, { recursive: true, force: true })
 })
 
+// v0.15.21：debate/synthesis 中文键容错——成员按官方 stages/*.json 跑时若产中文键（立论/排名/结论），
+// 只要内容有实质就应 PASS（此前只认英文键 → 内容合格的 T9/T10 被判空壳假 FAIL）。
+test('jarvis_ponder_check：debate/synthesis 用中文键但有实质内容 → PASS（不因键名误杀）', async () => {
+  const def = TOOLS.find((t) => t.name === 'jarvis_ponder_check')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponder-cn-'))
+  const ev = path.join(tmp, 'evidence')
+  fs.mkdirSync(ev, { recursive: true })
+  const STEPS = ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']
+  const FILES = { interview: 'context.md', shensi: 'stage-shensi.json', divergence: 'stage-divergence.json', bagua: 'stage-bagua.json', plans: 'stage-plans.json', converge: 'stage-converge.json', score: 'stage-score.json', simulate: 'stage-simulate.json', debate: 'stage-debate.json', synthesis: 'stage-synthesis.json' }
+  // 关键：debate/synthesis 用中文键（排名/结论/风险），其余用英文键
+  const CONTENT = {
+    interview: 'userProfile 五诊', shensi: 'stake premises', divergence: 'perspectives 共识', bagua: 'dimensions',
+    plans: 'plans 方案', converge: 'survivors', score: 'scored_survivors', simulate: 'simulations',
+    debate: '立论 攻击 排名 立场演化', synthesis: '结论 风险 结论自反',
+  }
+  for (const s of STEPS) {
+    const body = (CONTENT[s] || '') + ' ' + ('实质内容细节 '.repeat(40))
+    fs.writeFileSync(path.join(ev, FILES[s]), JSON.stringify({ stage: s, content: body }))
+  }
+  fs.writeFileSync(path.join(ev, 'end-state.md'), '# end ' + ('结论实质 '.repeat(40)))
+  const state = { run_id: 'run_cn', completed: STEPS, solo: true, agents: {}, sequence: STEPS.map((s, i) => ({ step: s, at: new Date(Date.now() + i * 1000).toISOString(), agents: 0 })) }
+  fs.writeFileSync(path.join(tmp, 'step-guard.cjson'), JSON.stringify(state))
+  const r = await def.execute({ runId: 'run_cn', dataDir: tmp, evidenceDir: ev })
+  assert.strictEqual(r.verdict, 'PASS', '中文键+实质内容应 PASS，不被键名误杀: ' + r.issues.join('|'))
+  fs.rmSync(tmp, { recursive: true, force: true })
+})
+
+test('jarvis_ponder_check：debate/synthesis 中文键但空壳（无实质）→ 仍 FAIL（容错不过宽）', async () => {
+  const def = TOOLS.find((t) => t.name === 'jarvis_ponder_check')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponder-cn-shell-'))
+  const ev = path.join(tmp, 'evidence')
+  fs.mkdirSync(ev, { recursive: true })
+  const STEPS = ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']
+  const CONTENT = { interview: 'userProfile 五诊', shensi: 'stake premises', divergence: 'perspectives 共识', bagua: 'dimensions', plans: 'plans 方案', converge: 'survivors', score: 'scored_survivors', simulate: 'simulations' }
+  for (const s of STEPS) {
+    if (s === 'debate') { fs.writeFileSync(path.join(ev, 'stage-debate.json'), JSON.stringify({ stage: 'debate', 排名: '' })); continue }       // 空壳
+    if (s === 'synthesis') { fs.writeFileSync(path.join(ev, 'stage-synthesis.json'), JSON.stringify({ stage: 'synthesis' })); continue }        // 空壳
+    fs.writeFileSync(path.join(ev, 'stage-' + s + '.json'), JSON.stringify({ stage: s, content: (CONTENT[s] || '') + ' ' + ('实质 '.repeat(60)) }))
+  }
+  fs.writeFileSync(path.join(ev, 'end-state.md'), '# end')
+  const state = { run_id: 'run_cn_shell', completed: STEPS, solo: true, agents: {}, sequence: STEPS.map((s, i) => ({ step: s, at: new Date(Date.now() + i * 1000).toISOString(), agents: 0 })) }
+  fs.writeFileSync(path.join(tmp, 'step-guard.cjson'), JSON.stringify(state))
+  const r = await def.execute({ runId: 'run_cn_shell', dataDir: tmp, evidenceDir: ev })
+  assert.strictEqual(r.verdict, 'FAIL', '空壳中文键仍应 FAIL（容错不能放过假产出）: ' + r.issues.join('|'))
+  assert.ok(r.evidenceMissing.length >= 1, '应点名产出缺失')
+  fs.rmSync(tmp, { recursive: true, force: true })
+})
+
 // ── 编制健康（lyj 教训：用户点名批评"分析人员只有 CEO 吗？"——
 //    建队只配 CEO+猎头，8 个任务 6 个压 CEO 一人，CEO 成瓶颈、点名要的产出拖了三轮）──
 
