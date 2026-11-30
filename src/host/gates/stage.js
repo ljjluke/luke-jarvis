@@ -71,7 +71,10 @@ export function isReadOnlyShell(command, toolName) {
   for (const seg of segs) {
     // 允许 `cd xxx && ...` 里 cd 段（切目录不写文件）
     if (/^cd\s/.test(seg)) continue
-    // 允许前置环境变量赋值（FOO=bar cmd）
+    // 纯环境变量赋值段（P=/path 单独一段、后面没有命令）→ 不执行任何程序，跳过。
+    //   否则 `P=/x; grep ... "$P"` 里 `P=/x` 这段会被当成未知命令误判为写操作（用户实测只读诊断被挡=死锁）。
+    if (/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;|&]*\s*)+$/.test(seg)) continue
+    // 允许前置环境变量赋值（FOO=bar cmd）——剥掉前导赋值后取真正命令名
     const m = seg.match(/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]*\s+)*([^\s]+)/)
     const cmd = m ? m[1] : ''
     if (!cmd) continue
@@ -345,6 +348,7 @@ export const PROJECTDIR_TOOLS = new Set([
   'jarvis_store', 'jarvis_snapshot', 'jarvis_recall', 'jarvis_mind', 'jarvis_company',
   'jarvis_dispatch_task', 'jarvis_member_brief', 'jarvis_ponder_check',
   'jarvis_taskgraph', // 批次1b（D1 覆盖补全）：taskgraph 现在声明 projectDir 且产物写在该目录 → 判据跟它走
+  'jarvis_perf', // v0.15.23：perf 落盘改为绝对路径（projectDir），进白名单防口径分裂
 ])
 /** 绝对路径且是已存在目录才认（相对路径/不存在目录会让判据落到别处或凭空判阶段）。 */
 function _absExistingDir(p) {

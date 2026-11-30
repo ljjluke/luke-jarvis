@@ -15,15 +15,17 @@ function ws(withTeam) {
 }
 const exec = (cwd, name, args = {}) => ({ name, arguments: args, agent: { session: { header: { cwd } } } })
 
-test('无团队时拦 agent_teams_* 并给中文指引', () => {
+test('agent_teams_* 工具已移除：无团队也拦并给中文指引', () => {
   const cwd = ws(false)
   const out = jarvisPrecheck(exec(cwd, 'agent_teams_status'))
-  assert.ok(out && out.includes('还没有任何团队') && out.includes('jarvis_clarify'))
+  assert.ok(out && out.includes('已移除') && out.includes('jarvis_clarify'))
 })
 
-test('有团队时放行 agent_teams_*', () => {
+test('agent_teams_* 工具已移除：有团队也拦（不再依赖 hasAnyTeam——工具根本没注册）', () => {
   const cwd = ws(true)
-  assert.equal(jarvisPrecheck(exec(cwd, 'agent_teams_status')), undefined)
+  const out = jarvisPrecheck(exec(cwd, 'agent_teams_status'))
+  assert.ok(out && out.includes('已移除'), '有团队时仍应拦（否则吃英文 unknown tool）')
+  assert.ok(out.includes('jarvis_dispatch_task'), '应给 jarvis_* 替代指引')
 })
 
 test('glob 扫 /root/.dsh 被拦并给替代方案', () => {

@@ -178,3 +178,31 @@ test('协议：换人是硬要求，不是建议', () => {
   assert.ok(/连续 2 次不达标/.test(protocolSrc), '必须写明连败次数阈值')
   assert.ok(/单次不达标.*补强观察/.test(protocolSrc), '必须写明单次不达标的处理（不是一刀切换人）')
 })
+
+// ── ④ jarvis_perf 落盘（v0.15.23）：绝对路径 + projectDir，跨调用累计 history ──
+test('jarvis_perf：按 projectDir 落绝对路径 perf-<role>.json，二次调用累计 history（不再静默不落盘）', async () => {
+  const { TOOLS } = await import('../src/host/tools/index.js')
+  const { setRuntimeContext } = await import('../src/host/runtime.js')
+  const def = TOOLS.find((t) => t.name === 'jarvis_perf')
+  assert.ok(def, 'jarvis_perf 工具必须存在')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-abs-'))
+  // mock fsSvc：resolve 原样返回绝对路径，writeText 真写盘，readText 真读盘
+  const fsSvc = {
+    resolve: async (p) => p,
+    readText: async (p) => { try { return fs.readFileSync(p, 'utf8') } catch { return null } },
+    writeText: async (p, t) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, t) },
+  }
+  try {
+    setRuntimeContext({ get: (k) => (k === 'fs' ? fsSvc : undefined) })
+    const exec = { ctx: { get: (k) => (k === 'fs' ? fsSvc : undefined) }, agent: { session: { header: { cwd: dir } } }, tool: { name: 'jarvis_perf' } }
+    const args = { role: '架构师', projectDir: dir, stageStatus: 'in_progress', quality: 2, completion: 2, escalation: 2, alignment: 2, fit: 2, depth: 85 }
+    const r1 = await def.execute(args, exec)
+    assert.strictEqual(r1.persisted, true, '有 fs + projectDir 应真落盘（不能静默 false）')
+    assert.ok(r1.perfFile.includes('.jarvis') && path.isAbsolute(r1.perfFile), 'perfFile 必须是绝对路径且指向 .jarvis/')
+    assert.ok(fs.existsSync(r1.perfFile), 'perf 文件必须真的写到磁盘')
+    const r2 = await def.execute(args, exec)
+    assert.strictEqual(JSON.parse(r2.historyNext).length, 2, '二次调用应累计到 2 条 history（跨调用持久化生效）')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

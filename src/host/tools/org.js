@@ -255,6 +255,7 @@ export const ORG_TOOLS = [
       type: 'object',
       properties: {
         role: { type: 'string', description: '被评估的员工角色名（必填）' },
+        projectDir: { type: 'string', description: '（可选）落盘项目目录——缺省取调用会话工作区；perf-<role>.json 写到此目录 .jarvis/ 下' },
         stageStatus: { type: 'string', description: '阶段状态（必填）：pending=阶段未到/任务未分配（判待考核，不计0产出）/ assigned=已分配任务（按阶段结果考核）/ in_progress=进行中（按阶段性产出考核）/ due=阶段到期（到期未完成才计不达标）' },
         stageRequirement: { type: 'string', description: '本阶段要求（验收标准/产出定义），评估"阶段性结果是否符合要求"的基准' },
         quality: { type: 'string', description: '成果质量信号：0-2（0=多次打回/不过验收，1=偶有小问题，2=稳定达标）；阶段未到可省略' },
@@ -322,7 +323,14 @@ export const ORG_TOOLS = [
       const fsSvc = (() => {
         try { return getFsService(exec) } catch { return null }
       })()
-      const perfFile = role ? '.jarvis/perf-' + role.replace(/[\\/:*?"<>|]/g, '_') + '.json' : ''
+      // v0.15.23：落盘用**绝对路径**（相对串 .jarvis/perf-x.json 无基准，fs.resolve 解析不稳 → 静默不落盘）
+      const path = _require('node:path')
+      const perfProjectDir = (() => {
+        const explicit = String(args.projectDir || '').trim()
+        if (explicit) return explicit
+        try { return resolveWorkspace(getRuntimeContext(), exec) || process.cwd() } catch { return process.cwd() }
+      })()
+      const perfFile = role ? path.join(perfProjectDir, '.jarvis', 'perf-' + role.replace(/[\\/:*?"<>|]/g, '_') + '.json') : ''
       let history = []
       const explicitHistory = args.history !== undefined && args.history !== null && String(args.history).trim() !== ''
       if (explicitHistory) {

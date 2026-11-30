@@ -6,6 +6,41 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.23] - 2026-11-30
+
+### unknown tool「agent_teams_status」死循环 + jarvis_perf 静默不落盘 + captain 闸误拦只读诊断
+
+用户真实会话日志暴露三处问题，逐条定位到代码级根因：
+
+**① `unknown tool "agent_teams_status"` 反复出现**
+- 本部署 v0.15.7 起已移除 @nanmicoder/dsh-agent-teams 插件，`agent_teams_*` 工具**根本没注册**→ 调用必报英文 unknown tool。
+- `jarvisPrecheck` 的拦截条件是 `agent_teams_* && !hasAnyTeam(cwd)`——**只有「没团队」才拦**（旧假设"插件在只是没团队"）。
+  dba 工作区**有团队**（.agent-teams/数审复核组/team.json）→ hasAnyTeam=true → 不拦 → 模型吃英文 unknown tool → 反复重试。
+- 关键机制核实：`toolsSvc.guard`（checkGuards）在 pipeline **先于** ToolNotFoundError 执行（pipeline.js:402 vs 469），
+  所以 guard 能拦到「未注册工具」的调用——前提是拦截条件对。修条件即可根治。
+- 修：`/^agent_teams_/.test(name)` **无条件拦**（去掉 hasAnyTeam 前提），文案改为「已移除/不存在 + 走 jarvis_* 全链路」。
+
+**② jarvis_perf 评了却不落盘（perf-*.json 找不到）**
+- 落盘/读历史用 `fsSvc.resolve('.jarvis/perf-<role>.json')` 传**相对串**，无基准；fs.resolve 解析不稳 → `catch { persisted=false }` 静默吞。
+- dba 实证：用户报了"4 人全评"，但 `.jarvis/perf-*.json` 一个都没有 → 收口闸 checkMemberPerf 判缺评估。
+- 修：加 `projectDir` 参数（缺省 resolveWorkspace(exec)）；perfFile 改**绝对路径** `path.join(projectDir, '.jarvis', 'perf-<safe>.json')`，
+  读写都用它；jarvis_perf 加进 PROJECTDIR_TOOLS 白名单（防口径分裂，元测试 D1 同步）。
+- 实测：mock fs + projectDir → persisted=true、文件真写盘、二次调用 history 累计到 2 条。
+
+**③ captain 闸误拦只读诊断命令**
+- 用户 `P=/root/x; grep -rn agent_teams "$P" | head` 被 captainExecutionGuard 判「写操作」拦下（只读诊断被挡 = 死锁）。
+- 根因：isReadOnlyShell 按 `;|&&|||` 切段后，**纯环境变量赋值段** `P=/root/x` 无后续命令，
+  被正则 `([^\s]+)` 抓成 cmd=`P=/root/x` → 不在只读白名单 → return false。
+- 修：加 `if (/^(?:NAME=value\s*)+$/.test(seg)) continue`——纯赋值段跳过（不执行任何程序）。
+- 验证 7 例：纯赋值+只读放行；纯赋值+rm/cp/重定向/跑脚本仍严格拦（无放宽）。
+
+验证：
+- precheck 对 dba（有团队）调 agent_teams_status → 拦截（中文指引替代英文 unknown tool）；
+- captain 闸对用户那条命令 → 只读放行；
+- jarvis_perf → 绝对路径落盘 + 跨调用累计；
+- 全量测试 679/679（新增：agent_teams 有团队也拦、perf 落盘绝对路径、纯赋值段只读/写判定各 1）；
+- 升级后 `node --check` 全过；doctor/服务端到端待重启后确认。
+
 ## [0.15.22] - 2026-11-30
 
 ### 收口闸 fail-open：无 .agent-teams 时 ponder/绩效两闸静默跳过（不报也不查）

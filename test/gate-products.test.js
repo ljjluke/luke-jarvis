@@ -165,6 +165,7 @@ test('isReadOnlyShell：只读命令放行，写操作命令拦住', async () =>
     'find . -name "*.md"',
     'wc -l x.js',
     'jq . x.json',
+    'P=/root/x; grep -rn y "$P" | head',   // v0.15.23 纯赋值段不误判断
   ]
   for (const c of readonly) assert.equal(isReadOnlyShell(c, 'bash'), true, `应判只读：${c}`)
 
@@ -180,6 +181,7 @@ test('isReadOnlyShell：只读命令放行，写操作命令拦住', async () =>
     'cp a b',
     'chmod +x a',
     'cat x | tee y',
+    'P=/tmp; rm -rf "$P/x"',   // 纯赋值段后的写命令仍要拦
   ]
   for (const c of writes) assert.equal(isReadOnlyShell(c, 'bash'), false, `应判写操作：${c}`)
 })
