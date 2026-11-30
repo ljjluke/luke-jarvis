@@ -6,6 +6,38 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.22] - 2026-11-30
+
+### 收口闸 fail-open：无 .agent-teams 时 ponder/绩效两闸静默跳过（不报也不查）
+
+用户复盘「补了闸也不认、绩效闸不生效、8/8 ponder 缺失」。逐条核实后定位到**闸本身的账本口径缺陷**：
+
+**根因**
+- 本部署派单走 `.jarvis/tickets`（jarvis_*），agent-teams 已在 v0.15.7 移除，但项目里 `.agent-teams` 可能不存在或有残留。
+- `checkPonderVerify`：`teamsRaw = listNames('.agent-teams')` → 不存在返回 null → `if (teamsRaw === null) return` ，
+  **整个函数含 v0.15.9 的 tickets 补丁都不执行**（fail-open：没数据=放行，比误报更危险）。
+- `checkMemberPerf`：只读 `.agent-teams/team.json`（无任何 tickets 分支）→ 同样早返回 → 绩效闸在有 jarvis 单时**根本不生效**。
+- 这就是「补了记录闸也不认」的真机制：不是记录不对，是闸没读到 tickets 账本。
+
+**修复**
+- 抽 `collectCompletedMemberTasks(fsSvc, projectDir, path, owned)`：同时读 `.agent-teams/*/team.json` 的 completed 任务
+  与 `.jarvis/tickets` 中 ended∈{completed,merged} 的单，统一返回 [{id, role, route, report}]，两闸共用同一口径。
+- `checkPonderVerify`：去掉 `teamsRaw===null` 早返回；用 helper 收集后照旧核 PASS 记录 + 回报证据；easy 档豁免保留。
+- `checkMemberPerf`：改用 helper 收集已交付角色 → 查 `.jarvis/perf-<role>.json`。
+- 兼容：tickets 先扫建 id→route 映射，team.json 分支 route 用 task.meta.route 缺则映射兜底（easy-direct 豁免不丢）。
+
+验证（用真实 /opt/work/dba 数据，非 mock）：
+- 收集到 8 个已交付成员任务（team.json 的 t1/t2/t3/t4/t7 + tickets 的 3 张工单），**这次是真读取不是早返回空**；
+- `checkPonderVerify` missing=0（8 单均有 PASS 记录，taskId 全对上）——用户「闸判 8/8 缺失」是旧版早返回行为；
+- `checkMemberPerf` missing=1：正确点名 4 个已交付角色（总经理/猎头/技术判定官/证据核验官）**无 perf-*.json**
+  ——这是真缺失（评了但没落盘），闸现在如实报出，需 captain 用 jarvis_perf 真评真落盘；
+- 全量测试 678/678（新增 2 条：只有 tickets 账本时两闸都真查；easy-direct 豁免仍生效）。
+
+**边界（如实标注）**
+- 黑板未归拢（board.json open 项）、会议 cycle/close 未开：这两类是**项目内该补的动作**，闸已正确判定（非插件缺陷）；
+  本版只保证闸判定正确，不替 captain 伪造 resolve 或开会纪要。
+- 绩效记录不能由插件代填（那等于伪造绩效）；需 captain 真调用 jarvis_perf，六维评估落 `.jarvis/perf-<role>.json` 后闸才放行。
+
 ## [0.15.21] - 2026-11-30
 
 ### ponder 判定器假阴性 + 成员真并行启用 + ponder 技能不同步

@@ -109,6 +109,57 @@ test('checkMemberPerf：有成员交付但无评估 → 拦；有评估 → 放�
   }
 })
 
+// ── ②b 账本口径（v0.15.22）：本部署走 .jarvis/tickets，无 team.json 时两闸不得静默跳过 ──
+test('checkMemberPerf：只有 .jarvis/tickets 账本（无 team.json）→ 仍能读到已交付成员、缺评估就拦', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-tickets-'))
+  const fsSvc = {
+    list: async (p) => { try { return fs.readdirSync(p) } catch { return null } },
+    readText: async (p) => { try { return fs.readFileSync(p, 'utf8') } catch { return null } },
+  }
+  try {
+    // 无 .agent-teams，只有 .jarvis/tickets：一张 completed 的 jarvis 单（证据核验官）
+    fs.mkdirSync(path.join(dir, '.jarvis/tickets'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '.jarvis/tickets/ticket-abc.json'), JSON.stringify({
+      id: 'ticket-abc', ended: { outcome: 'completed', by: 'captain' },
+      assignments: [{ role: '证据核验官', report: { summary: 'verify: PASS completed=10/10' } }],
+    }))
+    // 无 perf 记录 → 应拦（旧实现只读 team.json 会漏检）
+    const r = await checkMemberPerf(fsSvc, dir, path)
+    assert.ok(r.some((m) => m.includes('绩效评估缺失')), '只有 tickets 账本时也必须检查绩效（否则漏检）')
+    assert.ok(r.join('').includes('证据核验官'), '应点名该角色')
+    // 补 perf → 放行
+    fs.mkdirSync(path.join(dir, '.jarvis'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '.jarvis/perf-证据核验官.json'), JSON.stringify({ history: [{ ok: true }] }))
+    const r2 = await checkMemberPerf(fsSvc, dir, path)
+    assert.deepStrictEqual(r2, [], '补上评估后应放行')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('checkPonderVerify：只有 .jarvis/tickets（无 team.json）→ 读 tickets 判 ponder，不再静默跳过', async () => {
+  const { checkPonderVerify } = await import('../src/host/gates/audit.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ponder-tickets-'))
+  const fsSvc = {
+    list: async (p) => { try { return fs.readdirSync(p) } catch { return null } },
+    readText: async (p) => { try { return fs.readFileSync(p, 'utf8') } catch { return null } },
+  }
+  try {
+    fs.mkdirSync(path.join(dir, '.jarvis/tickets'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '.jarvis/tickets/ticket-xyz.json'), JSON.stringify({
+      id: 'ticket-xyz', ended: { outcome: 'completed' }, meta: { route: 'standard' },
+      assignments: [{ role: '总经理', report: { summary: 'run_id=run_x' } }],   // 只有 run_id 不算证据
+    }))
+    // 无 PASS 记录、回报只有 run_id → 应拦（缺 ponder 核验 + 回报缺证据）
+    const r = await checkPonderVerify(fsSvc, dir, path, null)
+    assert.ok(r.length > 0, '只有 tickets 账本时必须检查 ponder（否则静默漏检）')
+    assert.ok(r.some((m) => m.includes('ponder 核验缺失') || m.includes('ponder verify 证据')), '应报 ponder 缺失否则漏检')
+    // 补 PASS 记录 → 放行
+    fs.mkdirSync(path.join(dir, '.jarvis/docs/ponder-verify'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '.jarvis/docs/ponder-verify/ticket-xyz-run_x.json'), JSON.stringify({ taskId: 'ticket-xyz', verdict: 'PASS' }))
+    const r2 = await checkPonderVerify(fsSvc, dir, path, null)
+    assert.deepStrictEqual(r2, [], '有 PASS 记录应放行')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 // ── ③ 换人 ────────────────────────────────────────────────────────
 test('换人链路：retire 终止会话 + 标记 retired + 下次派发需重新蒸馏', () => {
   assert.ok(/retireRole/.test(execSrc), '必须有换人函数')

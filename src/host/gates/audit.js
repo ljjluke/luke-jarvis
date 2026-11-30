@@ -248,6 +248,80 @@ export async function auditStaleTasks(fsSvc, projectDir, path, owned) {
 // ── 基线/覆盖矩阵硬闸：改造/替换类任务防"覆盖面丢失"（webui 换皮丢页面教训）──
 const BASELINE_FILE_RE = /^基线清单[-_](.+)\.json$/
 /**
+ * 统一「已交付成员任务」收集口径（v0.15.22 根治 fail-open）。
+ *
+ * 背景：本部署派单走 .jarvis/tickets（jarvis_*），agent-teams 已在 v0.15.7 移除，
+ * .agent-teams/team.json 可能根本不存在。旧实现 checkPonderVerify 在 listNames(.agent-teams)===null
+ * 时直接 return（连 .jarvis/tickets 补丁都跳过），checkMemberPerf 更是完全只读 team.json →
+ * 两闸在有 jarvis 单时「静默跳过、什么都不查」= fail-open（没数据=放行，比误报更危险）。
+ *
+ * 本 helper 同时读两套账本，返回统一的「已交付成员任务」列表，供 ponder / 绩效两闸共用：
+ *   · .agent-teams/<team>/team.json 的 task.status==='completed'（旧项目/双账本兼容；用 owned 过滤团队）
+ *   · .jarvis/tickets 中 ended.outcome ∈ {completed,merged} 的单的最后一个 assignment（本部署主路径；无团队归属字段，不过滤）
+ * easy 档豁免由调用方按 route 判断；这里把 route 一并返回。
+ * @returns {Promise<Array<{id:string, role:string, route:string, report:string}>>}
+ */
+export async function collectCompletedMemberTasks(fsSvc, projectDir, path, owned) {
+  const out = []
+  const seen = new Set()
+  if (!fsSvc) return out
+  // 先扫 .jarvis/tickets：既收集已交付单，也建立 id→route 映射（供 team.json 分支补 route，兼容 easy-direct 豁免）
+  const routeById = new Map()
+  try {
+    const tdir = path.join(projectDir, '.jarvis/tickets')
+    const names = (await listNames(fsSvc, tdir)) || []
+    for (const n of names) {
+      if (!/^ticket-.*\.json$/.test(String(n))) continue
+      try {
+        const t = JSON.parse((await readTextSafe(fsSvc, path.join(tdir, String(n)))) || '{}')
+        if (!t) continue
+        const meta = t.meta || {}
+        const route = String(meta.route || meta.difficulty || '').toLowerCase()
+        if (t.id && route) routeById.set(String(t.id), route)
+        // 只有 ended∈{completed,merged} 才算已交付
+        if (!t.ended) continue
+        const outcome = String((t.ended && t.ended.outcome) || '').toLowerCase()
+        if (!['completed', 'merged'].includes(outcome)) continue
+        const asg = (Array.isArray(t.assignments) ? t.assignments : []).slice(-1)[0] || {}
+        const who = String(asg.role || '')
+        if (!who || who === 'captain' || who === 'CEO' || who === '贾维斯') continue
+        const id = String(t.id || '')
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        const rpt = (asg.report && asg.report.summary) || ''
+        out.push({ id, role: who, route: route, report: String(rpt) })
+      } catch { /* 坏单跳过 */ }
+    }
+  } catch { /* 无 tickets 目录不阻断 */ }
+  // 再扫 .agent-teams/team.json（旧项目 / 双账本）；route 优先用 task.meta.route，缺则用 tickets 映射兜底
+  try {
+    const teamsDir = path.join(projectDir, '.agent-teams')
+    const teamsRaw = await listNames(fsSvc, teamsDir)
+    if (Array.isArray(teamsRaw)) {
+      const teams = owned && owned.size ? teamsRaw.filter((n) => owned.has(String(n))) : teamsRaw
+      for (const t of teams) {
+        try {
+          const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(t), 'team.json'))
+          if (!txt) continue
+          const d = JSON.parse(txt)
+          for (const task of d.tasks || []) {
+            if (String(task.status || '') !== 'completed') continue
+            const who = String(task.assignee || '')
+            if (!who || who === 'captain' || who === 'CEO' || who === '贾维斯') continue
+            const id = String(task.id || '')
+            if (!id || seen.has(id)) continue
+            seen.add(id)
+            const route = String((task.meta && task.meta.route) || routeById.get(id) || '').toLowerCase()
+            out.push({ id, role: who, route, report: '' })
+          }
+        } catch { /* 单队损坏跳过 */ }
+      }
+    }
+  } catch { /* 无 .agent-teams 不阻断 */ }
+  return out
+}
+
+/**
  * ponder 核验校验——**已接回 close 收口闸**（v0.16 恢复，见 deliver.js 收口段）。
  *
  * 用户定调反转（2026-11-19）：「每个员工思考时必须用 ponder」。
@@ -267,79 +341,15 @@ export async function checkPonderVerify(fsSvc, projectDir, path, owned) {
   const missing = []
   if (!fsSvc) return missing
   try {
-    // 档位豁免名单：从 .jarvis/tickets 的任务单里读 route/stakes。
-    // 读不到（老单/异常）→ 当 standard 处理，不豁免。
-    const exempt = new Set()
-    try {
-      const tdir = path.join(projectDir, '.jarvis/tickets')
-      const names = (await listNames(fsSvc, tdir)) || []
-      for (const n of names) {
-        if (!/^ticket-.*\.json$/.test(String(n))) continue
-        try {
-          const t = JSON.parse((await readTextSafe(fsSvc, path.join(tdir, String(n)))) || '{}')
-          const meta = (t && t.meta) || {}
-          const route = String(meta.route || meta.difficulty || '').trim().toLowerCase()
-          const stakes = String(meta.stakes || '').trim().toLowerCase()
-          if (route === 'easy' || route === 'easy-direct') exempt.add(String(t.id || ''))
-          // stakes=low 仍要核验（standard 档），只有显式 easy 档才豁免
-          void stakes
-        } catch { /* 坏单跳过 = 不豁免 */ }
-      }
-    } catch { /* 无任务单目录 = 无豁免 */ }
-    const teamsDir = path.join(projectDir, '.agent-teams')
-    const teamsRaw = await listNames(fsSvc, teamsDir)
-    if (teamsRaw === null) return missing
-    const teams = owned && owned.size ? teamsRaw.filter((n) => owned.has(String(n))) : teamsRaw
-    const completedMemberTasks = []
-    // v0.15.16：任务 → 成员回报摘要（用于校验回报里是否贴了 verify 证据）
-    const reportEvidence = new Map()
-    for (const t of teams) {
-      try {
-        const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(t), 'team.json'))
-        if (!txt) continue
-        const d = JSON.parse(txt)
-        for (const task of d.tasks || []) {
-          const st = String(task.status || '')
-          const who = String(task.assignee || '')
-          if (st !== 'completed') continue
-          if (!who || who === 'captain' || who === 'CEO') continue
-          const id = String(task.id || '')
-          if (exempt.has(id)) continue        // easy 档：凭任务单写明豁免
-          completedMemberTasks.push(id)
-        }
-      } catch {}
-    }
-    // v0.15.9 根治：本部署派单走 jarvis/tickets（不是 .agent-teams/team.json），
-    // 两套账本同时存在时旧实现只认 team.json → jarvis 单永远对不上。
-    // 补读 .jarvis/tickets 中**已结束(ended)**的单，参与同一套 ponder 核验。
-    try {
-      const tdir = path.join(projectDir, '.jarvis/tickets')
-      const names = (await listNames(fsSvc, tdir)) || []
-      for (const n of names) {
-        if (!/^ticket-.*\.json$/.test(String(n))) continue
-        try {
-          const t = JSON.parse((await readTextSafe(fsSvc, path.join(tdir, String(n)))) || '{}')
-          if (!t || !t.ended) continue
-          // v0.15.9 修正：只有"真交付"的结束才算完成成员任务。
-          // stopped（重复开单作废）/dropped/closed 是"没干活就结束"，不要求 ponder 核验——
-          // 否则作废的重复单会把收口闸永久卡死（实测 2 张 T1 作废单）。
-          const outcome = String((t.ended && t.ended.outcome) || '').toLowerCase()
-          if (!['completed', 'merged'].includes(outcome)) continue
-          const asg = (Array.isArray(t.assignments) ? t.assignments : []).slice(-1)[0] || {}
-          const who = String(asg.role || '')
-          if (!who || who === 'captain' || who === 'CEO') continue
-          const id = String(t.id || '')
-          if (!id || exempt.has(id)) continue
-          if (!completedMemberTasks.includes(id)) {
-            completedMemberTasks.push(id)
-            // v0.15.16：记录该单的回报摘要，供下面校验"成员有没有贴 verify 证据"
-            const rpt = (asg.report && asg.report.summary) || ''
-            reportEvidence.set(id, String(rpt))
-          }
-        } catch {}
-      }
-    } catch {}
-    if (completedMemberTasks.length === 0) return missing
+    // v0.15.22：统一账本口径——同时读 .agent-teams/team.json + .jarvis/tickets（不再因无 team.json 早返回）。
+    const completed = await collectCompletedMemberTasks(fsSvc, projectDir, path, owned)
+    // easy 档豁免：凭任务单 meta.route
+    const tasks = completed.filter((t) => {
+      const route = String(t.route || '').toLowerCase()
+      return !(route === 'easy' || route === 'easy-direct')
+    })
+    if (tasks.length === 0) return missing
+    // 读 .jarvis/docs/ponder-verify 的 PASS 记录
     let verifyFiles = []
     try { verifyFiles = (await fsSvc.list(path.join(projectDir, '.jarvis/docs/ponder-verify'))) || [] } catch { verifyFiles = [] }
     const passed = new Set()
@@ -349,33 +359,26 @@ export async function checkPonderVerify(fsSvc, projectDir, path, owned) {
       try {
         const rec = JSON.parse((await readTextSafe(fsSvc, path.join(projectDir, '.jarvis/docs/ponder-verify', n))) || '{}')
         if (String(rec.verdict || '').toUpperCase() === 'PASS' && rec.taskId) passed.add(String(rec.taskId))
-      } catch {}
+      } catch { /* 坏记录跳过 */ }
     }
-    // v0.15.9：taskId 命名空间容错——team.json 的 t1/t3 与 tickets 的 ticket-xxx 是两套命名，
-    // ponder-verify 记录里的 taskId 可能任一形态。归一比较（去前缀/小写/互为子串）。
+    // taskId 命名空间容错（t1/t3 vs ticket-xxx 两套命名）
     const normId = (x) => String(x || '').trim().toLowerCase()
       .replace(/^ticket-m?/, '').replace(/^task-/, '').replace(/^t\.?/, '')
     const passedNorm = new Set([...passed].map(normId))
-    // v0.15.16③：成员回报是否贴了 step-guard verify 证据（"只有自述"必须能被发现）
-    // 但**已有 PASS 核验记录的单不再要求**（captain 用 jarvis_ponder_check 独立核验过，
-    // 比成员自述更可靠；否则已补记录的项目会被永久卡死）。
-    // 证据形态：verdict=PASS / completed=N/10 / run_id=… / SOLO 说明 任一出现即视为已贴。
-    try {
-      const noEvidence = []
-      for (const id of completedMemberTasks) {
-        if (passed.has(String(id))) continue   // 已有 PASS 记录 → 跳过
-        const rpt = reportEvidence.get(id) || ''
-        if (!rpt) { noEvidence.push(id + '（回报为空）'); continue }
-        const hasEvidence = /verdict\s*[:=]\s*PASS|completed\s*[:=]\s*\d+\s*\/\s*10|run_id\s*[:=]\s*run_|verify\s*[:=]\s*PASS|ten stages|十阶段.*PASS/i.test(rpt)
-        if (!hasEvidence) noEvidence.push(id)
-      }
-      if (noEvidence.length > 0) {
-        missing.push(`成员回报缺 ponder verify 证据：${noEvidence.length}/${completedMemberTasks.length}（${noEvidence.slice(0, 5).join('、')}）——成员须知第 9 条要求回报贴 step-guard verify 的原始输出（须含 verdict=PASS 与十阶段清单）；只有 run_id 或"我跑过了"不算证据。下一步：让该成员重发回报时带上 verify 输出，或 captain 用 jarvis_ponder_check 核验后留 PASS 记录。`)
-      }
-    } catch { /* 校验异常不阻断 */ }
-
-    const unverified = completedMemberTasks.filter((id) => {
-      const n = normId(id)
+    // 成员回报是否贴 verify 证据（已有 PASS 记录的单豁免）
+    const noEvidence = []
+    for (const t of tasks) {
+      if (passed.has(String(t.id))) continue
+      const rpt = String(t.report || '')
+      if (!rpt) { noEvidence.push(t.id + '（回报为空）'); continue }
+      const hasEvidence = /verdict\s*[:=]\s*PASS|completed\s*[:=]\s*\d+\s*\/\s*10|run_id\s*[:=]\s*run_|verify\s*[:=]\s*PASS|ten stages|十阶段.*PASS/i.test(rpt)
+      if (!hasEvidence) noEvidence.push(t.id)
+    }
+    if (noEvidence.length > 0) {
+      missing.push(`成员回报缺 ponder verify 证据：${noEvidence.length}/${tasks.length}（${noEvidence.slice(0, 5).join('、')}）——成员须知第 9 条要求回报贴 step-guard verify 的原始输出（须含 verdict=PASS 与十阶段清单）；只有 run_id 或"我跑过了"不算证据。下一步：让该成员重发回报时带上 verify 输出，或 captain 用 jarvis_ponder_check 核验后留 PASS 记录。`)
+    }
+    const unverified = tasks.filter((t) => {
+      const n = normId(t.id)
       if (passedNorm.has(n)) return false
       for (const pn of passedNorm) {
         if (pn && (n === pn || (n && n.startsWith(pn)) || (pn && pn.startsWith(n)))) return false
@@ -383,9 +386,9 @@ export async function checkPonderVerify(fsSvc, projectDir, path, owned) {
       return true
     })
     if (unverified.length > 0) {
-      missing.push(`ponder 核验缺失：${unverified.length}/${completedMemberTasks.length} 个成员任务没有 PASS 核验记录（${unverified.slice(0, 5).join('、')}）——这些单是 standard/complex 档，必须真跑 ponder 十阶段并留下核验。下一步：jarvis_ponder_check(runId=<成员回报的 run_id>, dataDir=<PONDER_DATA_DIR>, taskId=<该任务>, projectDir=${projectDir}) —— PASS 才会落 .jarvis/docs/ponder-verify/ 放行。若这单其实属于免跑档，请在任务单 meta.route 标 "easy-direct" 后重跑收口。`)
+      missing.push(`ponder 核验缺失：${unverified.length}/${tasks.length} 个成员任务没有 PASS 核验记录（${unverified.slice(0, 5).map((t) => t.id).join('、')}）——这些单是 standard/complex 档，必须真跑 ponder 十阶段并留下核验。下一步：jarvis_ponder_check(runId=<成员回报的 run_id>, dataDir=<PONDER_DATA_DIR>, taskId=<该任务>, projectDir=${projectDir}) —— PASS 才会落 .jarvis/docs/ponder-verify/ 放行。若这单其实属于免跑档，请在任务单 meta.route 标 "easy-direct" 后重跑收口。`)
     }
-  } catch {}
+  } catch { /* 核验异常不阻断收口 */ }
   return missing
 }
 
@@ -408,27 +411,16 @@ export async function checkMemberPerf(fsSvc, projectDir, path, owned) {
   const missing = []
   if (!fsSvc) return missing
   try {
-    const teamsDir = path.join(projectDir, '.agent-teams')
-    const teamsRaw = await listNames(fsSvc, teamsDir)
-    if (teamsRaw === null) return missing
-    const teams = owned && owned.size ? teamsRaw.filter((n) => owned.has(String(n))) : teamsRaw
-    // 收集「有交付的成员角色」
+    // v0.15.22：与 ponder 同口径——同时读 .agent-teams/team.json + .jarvis/tickets（不再只读 team.json 而静默跳过）。
+    const completed = await collectCompletedMemberTasks(fsSvc, projectDir, path, owned)
+    if (completed.length === 0) return missing
     const rolesWithWork = new Set()
-    for (const t of teams) {
-      try {
-        const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(t), 'team.json'))
-        if (!txt) continue
-        const d = JSON.parse(txt)
-        for (const task of d.tasks || []) {
-          if (String(task.status || '') !== 'completed') continue
-          const who = String(task.assignee || '')
-          if (!who || who === 'captain' || who === 'CEO' || who === '贾维斯') continue
-          rolesWithWork.add(who)
-        }
-      } catch {}
+    for (const t of completed) {
+      const who = String(t.role || '')
+      if (!who || who === 'captain' || who === 'CEO' || who === '贾维斯') continue
+      rolesWithWork.add(who)
     }
     if (rolesWithWork.size === 0) return missing
-    // 查这些角色有没有绩效评估记录
     const unevaluated = []
     for (const role of rolesWithWork) {
       const safe = role.replace(/[\\/:*?"<>|]/g, '_')
@@ -442,7 +434,7 @@ export async function checkMemberPerf(fsSvc, projectDir, path, owned) {
     if (unevaluated.length > 0) {
       missing.push(`绩效评估缺失：${unevaluated.length} 个已交付的成员从未被评估（${unevaluated.slice(0, 4).join('、')}）——收口前 CEO 必须用 jarvis_perf 逐个评估（六维：需求对齐/成果质量/完成度/上行健康度/角色契合/蒸馏深度），评估记录落 .jarvis/perf-<role>.json。判据：需求对齐度=0（产出偏离客户需求）→ 立即换人，不等 2 次；连续 2 次不达标 → 换人（jarvis_ticket action=retire），走离任→重蒸馏补位。不评估就收口 = 不知道谁合格谁不合格 = 换人机制永远不触发。`)
     }
-  } catch {}
+  } catch { /* 检查异常不阻断收口 */ }
   return missing
 }
 
