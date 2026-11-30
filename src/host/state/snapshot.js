@@ -498,13 +498,36 @@ function dshSubagents(dir, fs, path) {
         }
       }
     } catch { /* 读不到会话根 */ }
+    // v0.15.17 性能根治：scan 这类长项目有 1207 个会话文件（1.2GB），
+    // 逐个 zstdcat 要 28 秒 → /api/jarvis/state 超时。三重预算：
+    //   ① 只扫最近 24 个（按 mtime 降序；UI 也只展示最近 20 条）
+    //   ② 跳过 >16MB 的（解出来也只是"很久以前的子会话"，对"现在谁在干活"无价值）
+    //   ③ 总耗时预算 2.5 秒，超了就停并如实标注 skipped
+    const SCAN_LIMIT = 24
+    const SIZE_LIMIT = 16 * 1024 * 1024
+    const TIME_BUDGET_MS = 2500
+    const scanStart = Date.now()
+    out.skipped = 0
     for (const cdir of candidates) {
       let names = []
       try { names = fs.readdirSync(cdir) } catch { continue }
+      // 先按 mtime 排序，只取最近 SCAN_LIMIT 个
+      const cand = []
       for (const n of names) {
         if (/^session-/.test(n)) continue            // 主会话不算
         const f = path.join(cdir, n, 'session.v4.jsonl.zstd')
-        if (!fs.existsSync(f)) continue
+        try {
+          const st = fs.statSync(f)
+          if (!st.isFile()) continue
+          cand.push({ n, f, mtime: st.mtimeMs, size: st.size })
+        } catch { continue }
+      }
+      cand.sort((a, b) => b.mtime - a.mtime)
+      const picked = cand.slice(0, SCAN_LIMIT)
+      if (cand.length > picked.length) out.skipped += cand.length - picked.length
+      for (const { n, f, size } of picked) {
+        if (size > SIZE_LIMIT) { out.skipped++; continue }        // ② 超大文件跳过
+        if (Date.now() - scanStart > TIME_BUDGET_MS) { out.skipped++; continue }  // ③ 超预算
         // ⚠️ 必须用 zstdcat 而不是 zlib.zstdDecompressSync：
         //    DSH 转录是**多帧 zstd 追加写**（实测单文件 282 个帧魔数），
         //    zstdDecompressSync 只解第一帧 → 只拿到 2 行会话头，
