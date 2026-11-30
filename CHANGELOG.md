@@ -6,6 +6,45 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.20] - 2026-11-30
+
+### preset-jarvis-captain 重复注册 —— DSH 抛 "Duplicate agent preset"（真正根因）
+
+v0.15.19 只替换了 profile 内联那份 preset 的 persona 正文，但仍**没消除重复注册本身**——
+那是治标。`dsh --profile web --dump-config` 的合成配置里 `preset-jarvis-captain` 出现 **两次**：
+
+- 一次来自 bundle patch（包内 `cordis.patch.yml` 的 `presets:auto` 区，内容 = `preset/jarvis-captain.cordis.yml`，
+  已修正，且 jarvis-core / agent-teams 按 `ROOT_MOUNTED` 规则从 preset 剔除、交给根 patch 统一挂载去重）；
+- 一次来自 profile 内联（`~/.dsh/profiles/web/cordis.patch.yml` 第 490-597 行的 `- insert:` 块，
+  安装时手工复制的旧版，persona 仍写 "Use agent_teams_*"）。
+
+DSH 的预设注册器（`dsh-agent-preset-registry/lib/index.js:489`）对重复 id **直接抛错**：
+
+```js
+if (this.definitions.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`);
+```
+
+两份都没有 `disabled`（都激活）→ 第二个注册必然失败。这才是 "unknown tool" 死循环背后更根本的一层。
+
+#### 修复
+
+1. **删除 profile 内联的整块冗余**（490-597 行，108 行）——bundle patch 是这种 preset 的单一事实源，
+   DSH 启动时自动注册；写前备份 `.bak-dedup-*`。删后 `--dump-config` 确认 captain 只剩 1 次
+   （jarvis-org 本就 1 次，未受影响），jarvis-core 根挂载仍在，persona 仍是修正版。
+2. **升级 `scripts/sync-profile-preset.mjs`**：新增「重复注册去重」——bundle 已声明的 preset，
+   删掉 profile 里内联的同名整块（只删 bundle 也声明的，bundle 没有的绝不动）；
+   原 persona 替换逻辑保留为 B 路径（bundle 未声明但内联残留旧文本时兜底）。
+3. **doctor** 统一用 `--check` 检出两类问题（重复注册 + 旧指引），FAIL 文案合并。
+
+验证：
+- `--dump-config`：captain 2 → **1**，org 1，jarvis-core 根挂载 2（根层），persona 修正版；
+- 服务重启干净（无 duplicate/error、NRestarts=0、3080 监听），
+  /jarvis-wings 200、/api/jarvis/state 200、/api/jarvis/tools 200、运行时 agent_teams 工具 0、jarvis 工具 37；
+- `scripts/sync-profile-preset.mjs --check`（当前 profile）→ ok / exit 0；
+- 用内联旧版备份回归：`--check` exit 1（检出重复）→ 删除整块 → 剩 531 行与生产字节级一致 → 幂等复跑 ok；
+- 全量测试 674/674（3 条 preset-sync 回归测试覆盖「重复检出/整块删除且不伤无关行/幂等」）；
+- doctor FAIL=0。
+
 ## [0.15.19] - 2026-11-30
 
 ### profile 内联旧 preset persona 致 unknown tool 死循环 —— 根治层

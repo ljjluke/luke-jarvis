@@ -233,17 +233,18 @@ async function doctor() {
   const presetPatch = fs.existsSync(installedPatch) ? installedPatch : path.join(PKG_ROOT, 'cordis.patch.yml')
   const pc = bundleDeclaresPresets(presetPatch)
   pc.ok ? ok(`bundle patch 声明 jarvis-org / jarvis-captain（${path.relative(DSH_HOME, presetPatch) || presetPatch}）`) : fail(pc.reason)
-  // 内联 preset 一致性：profile 自带的 cordis.patch.yml 可能仍含旧版 captain persona（"Use agent_teams_*"），
-  // 它会压过 bundle 版 → 模型被指使调已移除的工具 → unknown tool 死循环。
+  // preset 注册一致性（两层）：① profile 内联一份 bundle 已声明的同名 preset → 合成后重复注册，
+  // DSH 注册器直接抛 "Duplicate agent preset"；② 内联副本的 persona 是旧版（"Use agent_teams_*"）
+  // → 模型被指使调已移除的工具 → unknown tool 死循环。两者都由 sync-profile-preset.mjs --check 统一检出。
   try {
     const r = spawnSync(process.execPath, [path.join(PKG_ROOT, 'scripts/sync-profile-preset.mjs'), '--check', '--home', DSH_HOME], { encoding: 'utf8' })
     const out = (r.stdout || '').trim().split(String.fromCharCode(10)).filter(Boolean)
     if (r.status === 1) {
-      fail('profile 的内联 preset persona 仍是旧 agent_teams_* 指引 —— 会致 unknown tool 死循环')
+      fail('profile 的 preset 注册与 bundle 不一致（重复注册/旧 agent_teams_* 指引）—— 会致 Duplicate 或 unknown tool 死循环')
       for (const line of out) say(`        ${line}`)
       say(`        ${C.dim('修复：npx luke-jarvis setup --profile web')}`)
     } else {
-      ok('profile 内联 preset persona 与 bundle 一致（无旧 agent_teams_* 指引）')
+      ok('profile 的 preset 注册与 bundle 一致（无重复注册、无旧 agent_teams_* 指引）')
     }
   } catch (e) { warn('内联 preset 检测脚本执行失败：' + String((e && e.message) || e)) }
 
