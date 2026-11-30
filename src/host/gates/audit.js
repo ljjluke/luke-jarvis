@@ -8,6 +8,38 @@ import { listNames, readTextSafe, hasTeamJson } from '../runtime.js'
 import { findRoleCard, CARD_SECTION_MARK } from '../state/cards.js'
 import { COORD_TASK_RE, TERMINAL_TASK_STATUS, ACTIVE_TEAM_MAX_AGE_MS, ARCHIVED_TEAM_RE, resolveOwnedTeams } from './ownership.js'
 
+/** 读 .jarvis/tickets 下所有单（双账本 helper，供 execute 闸用）。坏单跳过。 */
+async function _readTickets(fsSvc, projectDir, path) {
+  const out = []
+  try {
+    const tdir = path.join(projectDir, '.jarvis/tickets')
+    const names = (await listNames(fsSvc, tdir)) || []
+    for (const n of names) {
+      if (!/^ticket-.*\.json$/.test(String(n))) continue
+      try {
+        const t = JSON.parse((await readTextSafe(fsSvc, path.join(tdir, String(n)))) || '{}')
+        if (!t || !t.id) continue
+        const ended = t.ended || null
+        const u = Date.parse(String(t.updatedAt || t.createdAt || ''))
+        out.push({
+          id: String(t.id),
+          title: String(t.title || ''),
+          stage: String(t.stage || ''),
+          ended,
+          endedOutcome: String((ended && ended.outcome) || '').toLowerCase(),
+          assignments: (Array.isArray(t.assignments) ? t.assignments : []).map((a) => ({ role: String(a.role || ''), state: String(a.state || ''), id: String(a.id || '') })),
+          updatedAtMs: Number.isFinite(u) ? u : 0,
+        })
+      } catch { /* 坏单跳过 */ }
+    }
+  } catch { /* 无 tickets 目录 */ }
+  return out
+}
+
+/** ticket 卡死阈值（与 state/jarvis-facts 的 STALE_MS 对齐：30 分钟没更新=停滞）。 */
+const TICKET_STALE_MS = 30 * 60 * 1000
+
+
 // ── jarvis_flowguard 辅助函数（模块级，TOOLS 数组外）──
 /** F4：在**调用方数组上原地**删除满足 pred 的缺项（`missing = missing.filter(...)` 只是参数重绑定，
  *  pre 项永远留在 handler 的数组里 → decompose/design/build/execute 恒 BLOCKED）。
@@ -185,24 +217,36 @@ export async function auditCaptainOwnedTasks(fsSvc, projectDir, path, owned) {
   try {
     const teamsDir = path.join(projectDir, '.agent-teams')
     const teamNamesRaw = await listNames(fsSvc, teamsDir)
-    if (teamNamesRaw === null) return ids
-    const teamNames = owned && owned.size ? teamNamesRaw.filter((n) => owned.has(String(n))) : teamNamesRaw
-    for (const team of teamNames) {
-      try {
-        const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(team), 'team.json'))
-        if (!txt) continue
-        const d = JSON.parse(txt)
-        for (const t of d.tasks || []) {
-          const st = String(t.status || '')
-          if (['completed', 'cancelled'].includes(st)) continue
-          if (String(t.assignee || '') !== 'captain') continue
-          const subj = String(t.subject || '')
-          if (COORD_TASK_RE.test(subj)) continue
-          ids.push(String(t.id || subj))
-        }
-      } catch {}
+    if (teamNamesRaw !== null) {
+      const teamNames = owned && owned.size ? teamNamesRaw.filter((n) => owned.has(String(n))) : teamNamesRaw
+      for (const team of teamNames) {
+        try {
+          const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(team), 'team.json'))
+          if (!txt) continue
+          const d = JSON.parse(txt)
+          for (const t of d.tasks || []) {
+            const st = String(t.status || '')
+            if (['completed', 'cancelled'].includes(st)) continue
+            if (String(t.assignee || '') !== 'captain') continue
+            const subj = String(t.subject || '')
+            if (COORD_TASK_RE.test(subj)) continue
+            ids.push(String(t.id || subj))
+          }
+        } catch { /* 单队损坏跳过 */ }
+      }
     }
-  } catch {}
+  } catch { /* 无 .agent-teams */ }
+  try {
+    const tickets = await _readTickets(fsSvc, projectDir, path)
+    for (const t of tickets) {
+      if (t.ended) continue
+      const subj = t.title || ''
+      if (COORD_TASK_RE.test(subj)) continue
+      const asg = (t.assignments || []).slice(-1)[0] || {}
+      const who = String(asg.role || '')
+      if (['captain', 'CEO', '贾维斯'].includes(who) && !ids.includes(t.id)) ids.push(t.id)
+    }
+  } catch { /* tickets 读取异常不阻断 */ }
   return ids
 }
 
@@ -211,27 +255,42 @@ export async function auditCaptainOwnedTasks(fsSvc, projectDir, path, owned) {
 export async function auditStaleTasks(fsSvc, projectDir, path, owned) {
   const stale = []
   if (!fsSvc) return stale
+  const now = Date.now()
   try {
     const teamsDir = path.join(projectDir, '.agent-teams')
     const teamNamesRaw = await listNames(fsSvc, teamsDir)
-    if (teamNamesRaw === null) return stale
-    const teamNames = owned && owned.size ? teamNamesRaw.filter((n) => owned.has(String(n))) : teamNamesRaw
-    for (const team of teamNames) {
-      try {
-        const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(team), 'team.json'))
-        if (!txt) continue
-        const d = JSON.parse(txt)
-        for (const t of d.tasks || []) {
-          const st = String(t.status || '')
-          if (['completed', 'cancelled'].includes(st)) continue
-          const attempt = Number(t.attempt || 0)
-          const outLen = String(t.output || '').trim().length
-          if (st === 'claimed') stale.push(`${team}/${t.id}（claimed 未交付）`)
-          else if (attempt >= 4 && outLen === 0) stale.push(`${team}/${t.id}（attempt=${attempt} 产出为空）`)
-        }
-      } catch {}
+    if (teamNamesRaw !== null) {
+      const teamNames = owned && owned.size ? teamNamesRaw.filter((n) => owned.has(String(n))) : teamNamesRaw
+      for (const team of teamNames) {
+        try {
+          const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(team), 'team.json'))
+          if (!txt) continue
+          const d = JSON.parse(txt)
+          for (const t of d.tasks || []) {
+            const st = String(t.status || '')
+            if (['completed', 'cancelled'].includes(st)) continue
+            const attempt = Number(t.attempt || 0)
+            const outLen = String(t.output || '').trim().length
+            if (st === 'claimed') stale.push(`${team}/${t.id}（claimed 未交付）`)
+            else if (attempt >= 4 && outLen === 0) stale.push(`${team}/${t.id}（attempt=${attempt} 产出为空）`)
+          }
+        } catch { /* 单队损坏跳过 */ }
+      }
     }
-  } catch {}
+  } catch { /* 无 .agent-teams */ }
+  try {
+    const tickets = await _readTickets(fsSvc, projectDir, path)
+    const touchedIds = new Set(stale.map((x) => String(x)))
+    for (const t of tickets) {
+      if (t.ended) continue
+      if (touchedIds.has(t.id)) continue
+      const live = (t.assignments || []).some((a) => a.state === 'running' || a.state === 'pending')
+      if (!live || !t.updatedAtMs) continue
+      if (now - t.updatedAtMs > TICKET_STALE_MS) {
+        stale.push(`${t.id}（超过 ${Math.round(TICKET_STALE_MS / 60000)} 分钟无更新，assignment 仍 running/pending=疑似卡死）`)
+      }
+    }
+  } catch { /* tickets 读取异常不阻断 */ }
   return stale
 }
 
@@ -531,57 +590,64 @@ export async function auditTeamCards(fsSvc, projectDir, path, owned) {
 export async function checkMemberDeliverables(fsSvc, projectDir, path, owned) {
   const missing = []
   if (!fsSvc) return missing
+  const completed = []
   try {
     const teamsDir = path.join(projectDir, '.agent-teams')
     const teamsRaw = await listNames(fsSvc, teamsDir)
-    if (!teamsRaw) return missing
-    const teams = owned && owned.size ? teamsRaw.filter((n) => owned.has(String(n))) : teamsRaw
-    const completed = []
-    for (const t of teams) {
-      try {
-        const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(t), 'team.json'))
-        if (!txt) continue
-        const d = JSON.parse(txt)
-        for (const task of d.tasks || []) {
-          if (String(task.status || '') !== 'completed') continue
-          const who = String(task.assignee || '')
-          if (!who || who === 'captain' || who === 'CEO' || who === '贾维斯') continue
-          completed.push({ id: String(task.id || ''), assignee: who })
-        }
-      } catch {}
+    if (teamsRaw) {
+      const teams = owned && owned.size ? teamsRaw.filter((n) => owned.has(String(n))) : teamsRaw
+      for (const t of teams) {
+        try {
+          const txt = await readTextSafe(fsSvc, path.join(teamsDir, String(t), 'team.json'))
+          if (!txt) continue
+          const d = JSON.parse(txt)
+          for (const task of d.tasks || []) {
+            if (String(task.status || '') !== 'completed') continue
+            const who = String(task.assignee || '')
+            if (!who || who === 'captain' || who === 'CEO' || who === '贾维斯') continue
+            completed.push({ id: String(task.id || ''), assignee: who })
+          }
+        } catch { /* 单队损坏跳过 */ }
+      }
     }
-    if (!completed.length) return missing
-    // ① STATUS.md 必须存在（成员自己维护的进度锚点）
-    const noStatus = []
-    for (const c of completed) {
-      if (!c.id) continue
-      let has = false
-      try {
-        const p = path.join(projectDir, '.jarvis/outputs', c.id, 'STATUS.md')
-        const txt = await readTextSafe(fsSvc, p)
-        has = !!(txt && String(txt).trim())
-      } catch { has = false }
-      if (!has) noStatus.push(`${c.id}(${c.assignee})`)
+  } catch { /* 无 .agent-teams */ }
+  try {
+    const tickets = await _readTickets(fsSvc, projectDir, path)
+    for (const t of tickets) {
+      if (!['completed', 'merged'].includes(t.endedOutcome)) continue
+      const asg = (t.assignments || []).slice(-1)[0] || {}
+      const who = String(asg.role || '')
+      if (!who || ['captain', 'CEO', '贾维斯'].includes(who)) continue
+      if (!completed.some((c) => c.id === t.id)) completed.push({ id: t.id, assignee: who })
     }
-    if (noStatus.length) {
-      missing.push(`成员交付缺进度记录：${noStatus.length} 个已完成任务没有 STATUS.md（${noStatus.slice(0, 4).join('、')}）——成员声称做完却没留任何进度痕迹，无法确认是真干过还是空口报完成。要求成员在其任务目录补写 .jarvis/outputs/<ticketId>/STATUS.md（写清做了什么/产出在哪/怎么验证）。`)
-    }
-    // ② 产出目录必须非空（至少一个文件）
-    const noOutput = []
-    for (const c of completed) {
-      if (!c.id) continue
-      let count = 0
-      try {
-        const dir = path.join(projectDir, '.jarvis/outputs', c.id)
-        const names = await listNames(fsSvc, dir)
-        count = Array.isArray(names) ? names.length : 0
-      } catch { count = 0 }
-      // STATUS.md 不算产出（那是进度记录）——只有它没有别的东西 = 没交付物
-      if (count <= 1) noOutput.push(`${c.id}(${c.assignee})`)
-    }
-    if (noOutput.length) {
-      missing.push(`成员交付物为空：${noOutput.length} 个已完成任务在 .jarvis/outputs/<ticketId>/ 里没有任何产出文件（${noOutput.slice(0, 4).join('、')}）——"做完了"必须有东西证明：交付物写进该目录（报告/代码/测试/文档都算），只有 STATUS.md 不算。`)
-    }
-  } catch {}
+  } catch { /* tickets 读取异常不阻断 */ }
+  if (!completed.length) return missing
+  const noStatus = []
+  for (const c of completed) {
+    if (!c.id) continue
+    let has = false
+    try {
+      const p = path.join(projectDir, '.jarvis/outputs', c.id, 'STATUS.md')
+      has = !!(await readTextSafe(fsSvc, p))
+    } catch { has = false }
+    if (!has) noStatus.push(`${c.id}(${c.assignee})`)
+  }
+  if (noStatus.length) {
+    missing.push(`成员交付缺进度记录：${noStatus.length} 个已完成任务没有 STATUS.md（${noStatus.slice(0, 4).join('、')}）——成员声称做完却没留任何进度痕迹，无法确认是真干过还是空口报完成。要求成员在其任务目录补写 .jarvis/outputs/<ticketId>/STATUS.md（写清做了什么/产出在哪/怎么验证）。`)
+  }
+  const noOutput = []
+  for (const c of completed) {
+    if (!c.id) continue
+    let count = 0
+    try {
+      const dir = path.join(projectDir, '.jarvis/outputs', c.id)
+      const names = await listNames(fsSvc, dir)
+      count = Array.isArray(names) ? names.length : 0
+    } catch { count = 0 }
+    if (count <= 1) noOutput.push(`${c.id}(${c.assignee})`)
+  }
+  if (noOutput.length) {
+    missing.push(`成员交付物为空：${noOutput.length} 个已完成任务在 .jarvis/outputs/<ticketId>/ 里没有任何产出文件（${noOutput.slice(0, 4).join('、')}）——"做完了"必须有东西证明：交付物写进该目录（报告/代码/测试/文档都算），只有 STATUS.md 不算。`)
+  }
   return missing
 }

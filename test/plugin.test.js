@@ -5820,3 +5820,50 @@ test('语音服务地址防 SSRF（多供应商模型）：只允许 http(s)，�
     assert.ok(v.assertSafeServiceUrl('https://api.example.com/v1').startsWith('https://'), '合法地址放行')
   } finally { process.env.HOME = oldHome }
 })
+
+// ── v0.15.24：execute 闸双账本——ticket 体系（无 .agent-teams）下不再 fail-open ──
+function fakeTicketFs(tickets) {
+  const path = PATH
+  const files = new Map()  // absPath -> content
+  for (const t of tickets) files.set(path.join('/proj', '.jarvis/tickets', t.id + '.json'), JSON.stringify(t))
+  return {
+    list: async (dir) => {
+      const pre = String(dir).replace(/\\/g, '/')
+      const names = []
+      for (const k of files.keys()) {
+        const kk = k.replace(/\\/g, '/')
+        if (kk.startsWith(pre + '/') && !kk.slice(pre.length + 1).includes('/')) names.push(kk.slice(pre.length + 1))
+      }
+      if (names.length) return names
+      if (fs.existsSync(dir)) { try { return fs.readdirSync(dir) } catch { /* */ } }
+      return null
+    },
+    readText: async (p) => files.get(String(p).replace(/\\/g, '/')) ?? files.get(String(p)) ?? (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null),
+  }
+}
+
+test('auditCaptainOwnedTasks（ticket 体系）：captain 自领未 ended 的单 → 命中', async () => {
+  const fs2 = fakeTicketFs([{ id: 'ticket-a', title: '实现升级接口', ended: null, assignments: [{ role: 'captain', state: 'running', id: 'asg1' }] }])
+  const r = await auditCaptainOwnedTasks(fs2, '/proj', PATH)
+  assert.ok(r.includes('ticket-a'), 'ticket 体系 captain 自领应命中（不能因无 .agent-teams 而静默放行）')
+})
+test('auditCaptainOwnedTasks（ticket 体系）：成员单 / 协调类 → 不命中', async () => {
+  const fs2 = fakeTicketFs([
+    { id: 'ticket-b', title: '实现 X', ended: null, assignments: [{ role: '技术判定官', state: 'running', id: 'a' }] },
+    { id: 'ticket-c', title: '【协调】验收汇总', ended: null, assignments: [{ role: 'captain', state: 'running', id: 'a' }] },
+  ])
+  const r = await auditCaptainOwnedTasks(fs2, '/proj', PATH)
+  assert.deepStrictEqual(r, [], '成员单/协调类不命中')
+})
+test('auditStaleTasks（ticket 体系）：running 单超 30min 无更新 → 命中卡死', async () => {
+  const old = new Date(Date.now() - 40 * 60 * 1000).toISOString()
+  const fs2 = fakeTicketFs([{ id: 'ticket-s', title: '实现 Z', stage: 'execute', ended: null, updatedAt: old, assignments: [{ role: '技术判定官', state: 'running', id: 'a' }] }])
+  const r = await auditStaleTasks(fs2, '/proj', PATH)
+  assert.ok(r.some((x) => x.includes('ticket-s')), '超 30min running 单应判卡死（不能静默放行）')
+})
+test('auditStaleTasks（ticket 体系）：刚派活（<30min）→ 不误判', async () => {
+  const now = new Date().toISOString()
+  const fs2 = fakeTicketFs([{ id: 'ticket-fresh', title: '实现 W', ended: null, updatedAt: now, assignments: [{ role: '技术判定官', state: 'running', id: 'a' }] }])
+  const r = await auditStaleTasks(fs2, '/proj', PATH)
+  assert.ok(!r.some((x) => x.includes('ticket-fresh')), '刚派活的单不能误判卡死')
+})

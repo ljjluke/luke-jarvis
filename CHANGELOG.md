@@ -6,6 +6,42 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.24] - 2026-11-30
+
+### 对照实验结论：execute 闸在 ticket 体系下 fail-open —— 补双账本
+
+用户做隔离对照实验（干净工作区 /opt/work/probe-flow，只用 ticket 单体系跑最小闭环），
+目的是把「双体系的病」和「闸自身的病」分开。结论：**两者都有**，本条根治后者。
+
+**实测证据**
+- probe（ticket 体系，无 .agent-teams）里 clarify/decompose/design/build 四闸能正常盖章、能派活（子会话真起来），
+  但 **execute 闸的 3 个检查全部静默放行**——因为它们只读 `.agent-teams/*/team.json`，而 ticket 体系没有它 → fail-open。
+- `auditCaptainOwnedTasks`（captain 自领）/ `auditStaleTasks`（卡死任务）/ `checkMemberDeliverables`（成员真交付）
+  在 ticket 体系下「过了」是假过（根本没查）。这与 v0.15.22 修 ponder/perf 前是同一种病。
+
+**修复**
+- 新增模块级 helper `_readTickets(fsSvc, projectDir, path)`：读 `.jarvis/tickets` 所有单。
+- 三函数补 ticket 分支（保留 .agent-teams 旧账本，双账本并行）：
+  · `auditCaptainOwnedTasks`：未 ended 的单，最后一个 assignment 角色∈{captain,CEO,贾维斯} 且标题非协调类 → 顶层自领。
+  · `auditStaleTasks`：未 ended、仍有 running/pending assignment、且 updatedAt 超 30 分钟（TICKET_STALE_MS，与 jarvis-facts 对齐）→ 疑似卡死。
+  · `checkMemberDeliverables`：ended∈{completed,merged} 的成员单参与 STATUS.md / outputs 非空检查。
+- 实测（dba 真实数据）：auditStaleTasks 检出 3 张真卡死单（t5 claimed + ticket-mx2stirs7/mx2t6ajd9 超 30min 无更新）——
+  这些此前全部静默放行；checkMemberDeliverables 检出旧队 t1-t4 无 STATUS.md/无产出（旧 agent-teams 体系未按新规范留痕，属真实缺口）。
+
+**修复过程中的一次严重失误（如实记）**
+- 首次插入 helper 时用 `rfind('/**')` 定位，误撞进 `hasGlob` 的 doc-comment，把 `_readTickets` 插进了 `hasGlob` 函数体内部，
+  破坏了 hasGlob（clarity 闸依赖它）→ `_readTickets is not defined`。已从备份回滚，改为「按行号插到 import 块之后（模块顶层）」重做，
+  并验证 `hasGlob` 的 `listOnce` 完整、`_readTickets` 在顶层。
+
+验证：
+- 单测（ticket 体系 mock）：captain 自领命中 / 成员单与协调类不命中 / running 超 30min 判卡死 / 刚派活不误判；
+- 真实 dba：stale 检出 3 张卡死单、deliv 检出旧队无留痕；probe：新鲜单不误报；
+- 全量测试 683/683（新增 4 条 ticket 体系用例）；doctor FAIL=0。
+
+**边界（如实标注）**
+- 会议 cycle/close、黑板归拢仍是项目内该补的动作（闸已正确判定，非插件缺陷）。
+- 旧 .agent-teams 任务（t1-t4）被要求 STATUS.md 是真实缺口（旧体系未按新规范留痕），不属误伤；如需豁免可在 meta 标注 legacy。
+
 ## [0.15.23] - 2026-11-30
 
 ### unknown tool「agent_teams_status」死循环 + jarvis_perf 静默不落盘 + captain 闸误拦只读诊断
