@@ -125,7 +125,8 @@
 #   easy-direct：模式化/可逆/有现成做法的活——免跑，用 30 秒自检三条替代
 #   standard（缺省）：必跑十阶段，各阶段 agent 数可精简，阶段一个不能少
 #   complex：high 赌注/显式指定——满血十阶段 + synthesis 含可谬自评
-# 成员是 depth-1 子 agent，跑 ponder 必须 export PONDER_SOLO=1（否则 8 维/5 方案起不来）。
+# ponder 发散优先用原生 subagent 真并行（本部署 subagent.maxDepth=2，成员能起 8 维/5 方案子 agent）；
+# 仅当确实起不了子 agent（裸环境 maxDepth=1）才 export PONDER_SOLO=1 走逐维度自模拟，且须在 solo_conflicts/solo_notes 如实标注。
 # 降级唯一合法路径：ponder 技能确实不可用 → 回报 skipReason 并标 blocked，
 # 由 captain 裁定；禁止静默降级，也不得把"受限环境推演"冒充成"已查证"。
 - id: skill-filesystem

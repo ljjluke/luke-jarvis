@@ -6,6 +6,25 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.26] - 2026-12-01
+
+### 澄清 ponder 归属 + 修正预设里残留的「必须 SOLO」注释
+
+用户问「角色思考能不能直接用 DSH 装的 ponder 插件，而不是内嵌在 jarvis 里的」。核实结论：
+
+- **DSH 不发布独立 ponder 插件**（profile node_modules / 全局 @deepseek-ai 下均无 ponder 包）；ponder 是**技能（skill）**不是插件。
+- `~/.dsh/skills/ponder` 是**符号链接** → `/opt/work/first/luke-jarvis/skills/ponder`，SKILL.md md5 与 jarvis 仓完全一致
+  → 「DSH 里那份」就是 jarvis 那份，同一文件，不存在二选一。
+- 成员预设（jarvis-org）已挂 skill-filesystem + tool-skill，成员子 agent 可用 skill 工具加载 ponder；须知也是「第一优先 skill 加载」。
+- 实现层：skill 只给说明+路径，真正跑十阶段仍是 node 调 step-guard.cjs，起子 agent 的是模型（skill 本身不起 agent）。
+
+修正：
+- `preset/agent.cordis.yml` 及生成物 `presets/jarvis-org.patch.yml` 里残留的「成员跑 ponder 必须 export PONDER_SOLO=1」
+  注释改为「优先真并行（maxDepth=2），起不了才 SOLO 并如实标注」——与 v0.15.21/0.15.25 的代码口径对齐（单一事实源一致）。
+  纯注释改动，不影响运行；已重新 build 生成物并 --check 一致。
+
+验证：生成物注释已更新；全量测试 685/685；镜像一致。
+
 ## [0.15.25] - 2026-11-30
 
 ### SOLO 谎报：solo:true 却报达标并行 agent 数 → 账本假过（UI 永远只有一层）
