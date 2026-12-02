@@ -1144,6 +1144,23 @@ export function apply(ctx, config) {
               let projectDir = ''
               try { projectDir = requestWorkspace(ctx, req) } catch { projectDir = '' }
               if (!projectDir) return sendJsonLocal(res, 200, { ok: false, tool, error: '没有解析到工作区（带 ?workspace=<项目绝对路径>）' })
+              // v0.16.9：显式传了 workspace 但被白名单拒（空目录无 .jarvis/）时，别静默回退到
+              //   别的工作区——那会让用户以为操作的是自己请求的目录。明确告诉他为什么被拒。
+              try {
+                const asked = String((req && req.url) || '').match(/[?&]workspace=([^&]+)/)
+                if (asked && asked[1]) {
+                  const want = decodeURIComponent(asked[1])
+                  const safe = (typeof safeWorkspaceArg === 'function') ? safeWorkspaceArg(want) : want
+                  if (!safe) {
+                    return sendJsonLocal(res, 200, {
+                      ok: false, tool,
+                      error: `请求的工作区 ${want} 未通过白名单（需要目录已存在且含 .jarvis/ 或 .agent-teams/）。`
+                        + `请先在该目录开一个 DSH 会话让插件初始化，或手动创建 ${want}/.jarvis/ 后重试。`
+                        + `（本次调用已拒绝，未回退到其它工作区。）`,
+                    })
+                  }
+                }
+              } catch { /* 解析失败按原逻辑 */ }
               let agent = null
               try {
                 const agents = ctx.get('agents')
