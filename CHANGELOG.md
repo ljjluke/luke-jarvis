@@ -6,6 +6,32 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.27] - 2026-12-02
+
+### 根因：注入成员的 brief 仍在教「必须 SOLO」——前几轮漏改的唯一一处
+
+用户反复问「员工到底会不会用 ponder」「是不是子任务不能再有子任务」。
+
+**配置层面可以**：全局 `subagent.maxDepth=2`（v0.15.21）、jarvis-org 预设挂 delegation（tool-subagent spawn）。
+**真正的堵点在 brief 文案**：`src/host/protocol/deliberation.js` 的 `tierGuidance`（经 dsh-executor.js:121 注入每次派活的成员须知）第 165-167 行仍写：
+
+    执行方式（成员是 depth-1 子 agent，起不了孙 agent，必须走 SOLO 自模拟）：
+      2) export PONDER_SOLO=1   （成员会话必加；否则 8 维/5 方案起不来）
+
+成员每次都收到这份硬指令 → 直接 SOLO → 物理上永远只有一层。我 v0.15.21 改了 review.js 文案、executor memberResumeHint、step-guard、预设注释，
+**唯独漏了真正发给成员的 tierGuidance** —— 这是"改了一圈仍没生效"的根因。
+
+修复：tierGuidance 改为——
+- 「发散阶段优先用原生 subagent 真并行（maxDepth=2，你能起 8 维/5 方案子 agent）」；
+- 「不设 PONDER_SOLO；bagua≥8/plans≥5/score≥3/simulate≥3/debate≥3 各起独立子 agent」；
+- 「只有确实起不了（depth 超限/provider 不可用）才 SOLO，且必须在回报写明原因；SOLO 却报达标并行数=矛盾=核验 FAIL」；
+- after 第二参数必须传真实子 agent 数（真并行报实际、SOLO 报 0 不许虚报）。
+
+验证：新 brief 词条已生成（standard/complex 两档均显示"优先真并行"）；685/685 测试。
+
+**注意（操作层）**：brief 只在**派活时**注入，已存在的成员会话仍持有旧 brief —— 需对该单 `jarvis_ticket(action=retry)` 重派，
+成员才会收到新指令。已在办的 probe-flow ticket-mx49uncv1（标题就是「不设 SOLO 时能否起二层」）即需重派验证。
+
 ## [0.15.26] - 2026-12-01
 
 ### 澄清 ponder 归属 + 修正预设里残留的「必须 SOLO」注释
