@@ -1169,6 +1169,53 @@ export function apply(ctx, config) {
                 try { projectDir = requestWorkspace(ctx, req) } catch { projectDir = '' }
               }
               if (!projectDir) return sendJsonLocal(res, 200, { ok: false, tool, error: '没有解析到工作区（带 ?workspace=<项目绝对路径>）' })
+              // v0.16.10：初始化通道的真正的落地——建 .jarvis/ 骨架后直接返回。
+              //   为什么不进 runCommand：工具执行链依赖真实 live 会话（DSH session store 校验），
+              //   空工作区必然没有会话，造伪 agent 会被 `session ... is not live` 拒绝。
+              //   这里只做"建目录骨架"这一件确定的事，不需要会话。
+              if (isScaffoldInit && projectDir) {
+                try {
+                  const fsx3 = _require('node:fs')
+                  const px3 = _require('node:path')
+                  const root3 = px3.join(projectDir, '.jarvis')
+                  let created = false
+                  if (!fsx3.existsSync(root3)) {
+                    for (const d of ['docs', 'cards', 'prototypes', 'reports', 'designs', 'scripts']) {
+                      fsx3.mkdirSync(px3.join(root3, d), { recursive: true })
+                    }
+                    created = true
+                  }
+                  const projMd = px3.join(root3, 'project.md')
+                  let wroteProject = false
+                  if (!fsx3.existsSync(projMd)) {
+                    const now3 = new Date().toISOString()
+                    fsx3.writeFileSync(projMd, [
+                      '# 项目记忆 · ' + (px3.basename(projectDir) || 'project'),
+                      '',
+                      '> 自动创建于 ' + now3 + '（初始化通道：jarvis_store(mode="scaffold")）。',
+                      '> 请随进度把各节填成真实内容（换会话/压缩后靠它续接）。',
+                      '',
+                      '## 1. 当前进度', '（刚初始化，尚未开始）', '',
+                      '## 2. 下一步', '（看清需求后进入 clarify）', '',
+                      '## 3. 未决项', '（无）', '',
+                      '## 4. 团队清单', '（未建队）', '',
+                      '## 5. 关键决策与依据', '（无）', '',
+                    ].join('\n'), 'utf8')
+                    wroteProject = true
+                  }
+                  return sendJsonLocal(res, 200, {
+                    ok: true, tool, workspace: projectDir,
+                    result: `.jarvis/ 初始化完成：${root3}（${created ? '新建' : '已存在'}；project.md ${wroteProject ? '已创建' : '已存在，未覆盖'}）`
+                      + '\n下一步：在该工作区打开一个 DSH 会话，即可走 clarify → decompose → design → build → 派活。',
+                    value: { jarvisDir: root3, created, wroteProject },
+                  })
+                } catch (e) {
+                  return sendJsonLocal(res, 200, {
+                    ok: false, tool, workspace: projectDir,
+                    error: `初始化 ${projectDir} 失败：${String((e && e.message) || e)}`,
+                  })
+                }
+              }
               // v0.16.9：显式传了 workspace 但被白名单拒（空目录无 .jarvis/）时，别静默回退到
               //   别的工作区——那会让用户以为操作的是自己请求的目录。明确告诉他为什么被拒。
               try {
@@ -1187,24 +1234,12 @@ export function apply(ctx, config) {
                 }
               } catch { /* 解析失败按原逻辑 */ }
               let agent = null
-              // v0.16.10：初始化通道无会话——造一个最小伪 agent 供工具执行链使用
-              //   （工具里有 exec.agent.session.header.cwd 的访问，null 会 TypeError）。
-              //   它只承载 projectDir，不挂任何真实会话（scaffold 只建目录骨架，不触达会话状态）。
-              if (isScaffoldInit && !String((body && body.agent) || '').trim()) {
-                agent = {
-                  synthetic: true,
-                  session: { id: 'jarvis-init', header: { cwd: projectDir }, },
-                  ctx: null,
-                }
-              }
               try {
-                if (!agent) {
                 const agents = ctx.get('agents')
                 const wanted = String((body && body.agent) || '').trim()
                 const list = sessionFacts(agents)
                 const hit = wanted ? list.find((s) => s.id === wanted) : null
                 agent = hit ? (agents.list() || []).find((a) => a && a.session && a.session.id === hit.id) : pickAgent(agents, projectDir)
-                }
               } catch { agent = null }
               // 工作区以绑定的 agent 的 cwd 为准：工具按该 cwd 落盘，闸也按该会话判定，
               // 不能出现"闸判 A 工作区、文件写 B 工作区"的错位（多会话时必现）。
