@@ -5165,7 +5165,7 @@ test('UI 契约 v1：/api/jarvis/summary 轻量摘要 + /api/jarvis/capabilities
   const r2 = mk()
   await caps.handler({ url: '/api/jarvis/capabilities?workspace=' + encodeURIComponent(proj), method: 'GET', headers: {} }, r2)
   const b2 = JSON.parse(r2.body)
-  assert.strictEqual(b2.tools.length, 38, '能力清单要列全 38 个工具（36 + 知识库 recall/mind）')
+  assert.strictEqual(b2.tools.length, 39, '能力清单要列全 39 个工具（37 + 知识库 recall/mind）')
   assert.ok(b2.panels.includes('meetings'), '面板 id 固定（UI 契约）')
   assert.ok(b2.plugin.version, '要报插件版本')
 })
@@ -5370,12 +5370,12 @@ test('v2 会话输入接真投递但仍不伪造执行（不能说"我会按流�
 })
 
 // ── 能力台：全部工具接入（清单/校验/执行/闸拒绝/界面覆盖）──────────────
-test('能力台：toolSpecs 覆盖全部 38 个工具，且每个工具都在界面的分组里（无遗漏）', async () => {
+test('能力台：toolSpecs 覆盖全部 39 个工具，且每个工具都在界面的分组里（无遗漏）', async () => {
   const { TOOL_GROUPS, toolSpecs } = await import('../src/host/state/command.js')
   const { TOOLS } = await import('../src/host/tools/index.js')
   const specs = toolSpecs()
   assert.strictEqual(specs.length, TOOLS.length, 'spec 数必须等于真实工具数')
-  assert.strictEqual(TOOLS.length, 38)
+  assert.strictEqual(TOOLS.length, 39)
   const names = new Set(TOOLS.map((t) => t.name))
   const grouped = new Set()
   for (const [g, list] of Object.entries(TOOL_GROUPS)) {
@@ -5487,7 +5487,7 @@ test('能力台：闸拒绝要如实回传（denied=true），不能被界面吞
   assert.ok(out.error.includes('流程闸'))
 })
 
-test('能力台路由：/api/jarvis/tools 返回 36 条；/api/jarvis/command 拒绝缺 tool / 缺工作区', async () => {
+test('能力台路由：/api/jarvis/tools 返回 37 条；/api/jarvis/command 拒绝缺 tool / 缺工作区', async () => {
   const routes = []
   const ctx = {
     get: (k) => (k === 'agents' ? { list: () => [] } : undefined),
@@ -5503,7 +5503,7 @@ test('能力台路由：/api/jarvis/tools 返回 36 条；/api/jarvis/command �
   await toolsRoute.handler({ url: '/api/jarvis/tools', method: 'GET', headers: {} }, r1)
   const b1 = JSON.parse(r1.body)
   assert.strictEqual(b1.ok, true)
-  assert.strictEqual(b1.tools.length, 38, `能力台必须暴露 38 个工具，实际 ${b1.tools.length}`)
+  assert.strictEqual(b1.tools.length, 39, `能力台必须暴露 39 个工具，实际 ${b1.tools.length}`)
 
   const cmdRoute = routes.find((r) => r.path === '/api/jarvis/command')
   assert.ok(cmdRoute, '应注册 /api/jarvis/command')
@@ -6271,4 +6271,35 @@ test('captain 逃生阀：空文件/刚创建/无授权声明都不放行；只�
   fs.utimesSync(f, new Date(old), new Date(old))
   assert.ok(!_captainIds(d).has(ANY), '人工授权且早于启动的逃生阀应放行')
   for (const x of dirs) fs.rmSync(x, { recursive: true, force: true })
+})
+
+// ── v0.16.7：任务单可追溯到员工会话（childId 落盘）+ 会话插件审计工具 ──
+test('jarvis_session_audit：工具存在且能审计会话（识别 ponder 使用情况）', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const mod = await import('../src/host/tools/deliver.js')
+  const tools = mod.TOOLS || mod.DELIVER_TOOLS || []
+  const t = (Array.isArray(tools) ? tools : []).find((x) => x.name === 'jarvis_session_audit')
+  assert.ok(t, 'jarvis_session_audit 工具必须存在')
+  assert.ok(/ponder/.test(t.description), '工具描述须说明可查 ponder 使用情况')
+  // 无会话目录时应给出明确说明而不是抛错
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-'))
+  try {
+    const r = await t.execute({ projectDir: dir }, { agent: { session: { header: { cwd: dir } } } }, { get: () => undefined })
+    assert.strictEqual(typeof r.ok, 'boolean')
+    assert.ok(r.summary && typeof r.summary === 'string', '必须给 summary')
+    assert.ok(Array.isArray(r.sessions), '必须给 sessions 数组')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+test('任务单派活后应可追溯到 childId（executor record 回写 ticket）', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('../src/host/adapters/dsh-executor.js', import.meta.url), 'utf8')
+  assert.ok(/asg\.childId = String\(patch\.childId\)/.test(src), 'record() 必须把 childId 回写进 ticket.assignments')
+  assert.ok(/resumedPreset/.test(src), 'record() 必须记录实际选的预设（用于审计）')
+  // memberPreset 必须在复用分支之前就可用（否则复用路径记不到预设）
+  const hoistIdx = src.indexOf('const memberPreset = pickMemberPreset')
+  const reuseIdx = src.indexOf('const reuseId = findReusableChild')
+  assert.ok(hoistIdx !== -1 && reuseIdx !== -1, '应能找到两处锚点')
+  assert.ok(hoistIdx < reuseIdx, 'memberPreset 必须在 findReusableChild 之前定义（否则复用分支引用未定义变量）')
 })

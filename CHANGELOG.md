@@ -6,6 +6,34 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.7] - 2026-12-02
+### 任务管理可追溯员工会话 + 新增 jarvis_session_audit（查「员工到底用没用 DSH 插件」）
+
+**用户问题**：「任务管理里面的员工会话怎么查看是否用了 dsh 插件啊」。
+
+**当时的真实状况**：查不到。任务单 `tickets/ticket-*.json` 的 `assignments` 只有
+`{id, state, role, createdAt, startedAt}`——**没有 childId（员工会话 id）**；
+childId 只写进 `tickets/exec-map.json`，而实测那 4 张单派活全部失败时连这个文件都没生成。
+于是「任务单 → 员工会话」这条线是断的。
+
+（顺带查清 real 根因：other 工作区 19 个会话中 ponder 使用率 0/19；其中 4 个真正干活的成员会话
+是模型绕过协议用原生 subagent 建的，预设 anchored-standard、任务消息里 0 处 ponder 要求。）
+
+改动：
+
+- **dsh-executor.js（record 回写任务单）**：派活成功拿到 childId 后，同步写入
+  `ticket.assignments[]` 的 `childId` / `provider` / `preset`（新字段），并原子的写回 ticket 文件。
+  `memberPreset` 提前到 dispatch 开头计算，复用了旧会话的分支也能记到预设。
+- **新增工具 `jarvis_session_audit`**（deliver.js）：
+  - 按 `ticketId`（自动取其 assignments 的 childId）或 `sessionId` 定位；都不传则列出本项目全部会话；
+  - 读 DSH 会话日志 `session.v4.jsonl.zstd` 的 `tool/call` 事件，输出每会话：
+    预设 / 工具调用次数分布 / **是否用了 ponder_\*** / jarvis_* 工具种类数；
+  - 数据来自真实调用记录，不是模型自述。
+- 同步登记：PROJECTDIR_TOOLS、TOOL_GROUPS（「深度思考」组）、能力台工具数断言（39/39）。
+
+验证：703/703 测试通过。对 /opt/work/other 实跑该工具：
+「审计 19 个会话（有工具调用 15 个）：用了 ponder 插件 0 个；有工具调用却没跑 ponder 15 个」。
+
 ## [0.16.6] - 2026-12-02
 ### 堵住「模型自己开逃生阀绕过整个 jarvis 协议」的漏洞
 

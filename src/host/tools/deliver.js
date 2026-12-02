@@ -1412,4 +1412,155 @@ export const DELIVER_TOOLS = [
       }
     },
   },
+  {
+    name: 'jarvis_session_audit',
+    description:
+      '查某个员工会话到底用了哪些 DSH 插件工具（回答"任务管理里的员工会话怎么知道用没用 ponder/其它插件"）。可按 ticketId（任务单，自动取其 assignments 里的 childId）或 sessionId 定位；都不传则列出本项目所有会话。数据来自会话日志的 tool/call 事件（不是模型自述）。输出每会话：预设、工具调用分布、是否用了 ponder_*、jarvis_* 工具种类数。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        ticketId: { type: 'string', description: '任务单 id' },
+        sessionId: { type: 'string', description: '成员子会话 id' },
+        projectDir: { type: 'string', description: '项目目录（默认当前工作区）' },
+      },
+      required: [],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: true,
+        properties: {
+          ok: { type: 'boolean' },
+          sessions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                sessionId: { type: 'string' },
+                label: { type: 'string' },
+                preset: { type: 'string' },
+                origin: { type: 'string' },
+                depth: { type: 'number' },
+                callCount: { type: 'number' },
+                tools: { type: 'object', additionalProperties: { type: 'number' } },
+                usedPonder: { type: 'boolean' },
+                ponderTools: { type: 'array', items: { type: 'string' } },
+                jarvisToolKinds: { type: 'number' },
+                found: { type: 'boolean' },
+                note: { type: 'string' },
+              },
+            },
+          },
+          summary: { type: 'string' },
+          sessionDir: { type: 'string' },
+        },
+        required: ['ok', 'summary'],
+      },
+      render: (r) => {
+        const rows = (r.sessions || []).map((x) => {
+          if (x.found === false) return `- ${String(x.sessionId).slice(0, 24)}: ${x.note || '未找到'}`
+          return `- ${String(x.sessionId).slice(0, 24)}${x.label ? ' [' + x.label + ']' : ''} 预设=${x.preset || '?'} 工具${x.callCount || 0}次 ponder=${x.usedPonder ? '✅ ' + (x.ponderTools || []).join(',') : '❌'}`
+        })
+        return `【会话插件审计】${r.summary || ''}\n${rows.join('\n')}`
+      },
+    },
+    execute: async (args, exec) => {
+      const fs = _require('node:fs')
+      const path = _require('node:path')
+      const os = _require('node:os')
+      const cpp = _require('node:child_process')
+      const projectDir = path.resolve(String(args.projectDir ?? '').trim() || resolveWorkspace(getRuntimeContext()) || process.cwd())
+
+      // DSH 会话目录命名：/opt/work/other → ~/.dsh/sessions/--opt-work-other--
+      const scopeName = '--' + projectDir.replace(/^[A-Za-z]:/, '').replace(/^[/\\]+/, '').replace(/[/\\]+/g, '-') + '--'
+      const sdir = path.join(os.homedir(), '.dsh', 'sessions', scopeName)
+
+      const parseSession = (file) => {
+        let txt = ''
+        try { txt = cpp.execFileSync('zstd', ['-dc', file], { timeout: 30000, maxBuffer: 64 * 1024 * 1024 }).toString('utf8') } catch { return null }
+        const tools = {}
+        let sess = null, label = '', calls = 0
+        for (const ln of txt.split('\n')) {
+          if (!ln.trim()) continue
+          let o; try { o = JSON.parse(ln) } catch { continue }
+          if (o.type === 'session') sess = o
+          else if (o.type === 'subagent/descriptor') label = (o.data && o.data.label) || label
+          else if (o.type === 'tool/call') { const n = o.data && o.data.name; if (n) { tools[n] = (tools[n] || 0) + 1; calls += 1 } }
+        }
+        if (!sess) return null
+        const pond = Object.keys(tools).filter((k) => k.startsWith('ponder') && k !== 'jarvis_ponder_check')
+        const row = {}
+        row.sessionId = String(sess.id || '')
+        row.label = label
+        row.preset = sess.agentPreset || ''
+        row.origin = sess.origin || ''
+        row.depth = sess.delegationDepth
+        row.callCount = calls
+        row.tools = tools
+        row.usedPonder = pond.length > 0
+        row.ponderTools = pond
+        row.jarvisToolKinds = Object.keys(tools).filter((k) => k.startsWith('jarvis_')).length
+        return row
+      }
+
+      // ① 指定会话/任务单 → 收集目标 id
+      const wantIds = []
+      const explicitId = String(args.sessionId ?? '').trim()
+      if (explicitId) wantIds.push(explicitId)
+      const tid = String(args.ticketId ?? '').trim()
+      if (tid) {
+        try {
+          const tf = path.join(projectDir, '.jarvis', 'tickets', tid + '.json')
+          if (fs.existsSync(tf)) {
+            const t = JSON.parse(fs.readFileSync(tf, 'utf8'))
+            for (const a of (t.assignments || [])) if (a.childId) wantIds.push(String(a.childId))
+          }
+        } catch { /* 忽略 */ }
+        try {
+          const em = path.join(projectDir, '.jarvis', 'tickets', 'exec-map.json')
+          if (fs.existsSync(em)) {
+            const m = JSON.parse(fs.readFileSync(em, 'utf8'))
+            for (const a of Object.values(m[tid] || {})) if (a && a.childId) wantIds.push(String(a.childId))
+          }
+        } catch { /* 无 exec-map */ }
+      }
+
+      const findFile = (id) => {
+        const bare = id.replace(/^session-/, '')
+        const cands = [path.join(sdir, id, 'session.v4.jsonl.zstd'), path.join(sdir, 'session-' + bare, 'session.v4.jsonl.zstd'), path.join(sdir, bare, 'session.v4.jsonl.zstd')]
+        for (const c of cands) { try { if (fs.existsSync(c)) return c } catch {} }
+        try { for (const d of fs.readdirSync(sdir)) { if (d.includes(bare)) { const f = path.join(sdir, d, 'session.v4.jsonl.zstd'); if (fs.existsSync(f)) return f } } } catch {}
+        return ''
+      }
+
+      const rows = []
+      if (wantIds.length) {
+        for (const id of wantIds) {
+          const f = findFile(id)
+          const r = f ? parseSession(f) : null
+          if (r) rows.push(r)
+          else rows.push({ sessionId: id, found: false, note: '会话日志未找到（可能已清理或该单从未真正派出成员会话）' })
+        }
+      } else {
+        try {
+          for (const d of fs.readdirSync(sdir)) {
+            const f = path.join(sdir, d, 'session.v4.jsonl.zstd')
+            if (fs.existsSync(f)) { const r = parseSession(f); if (r) rows.push(r) }
+          }
+        } catch { /* 目录不存在 */ }
+      }
+
+      const active = rows.filter((r) => r.callCount > 0)
+      const usedP = active.filter((r) => r.usedPonder).length
+      const summary = rows.length === 0
+        ? '未找到可审计会话（会话目录 ' + sdir + ' 为空，或该任务单从未真正派出成员会话）'
+        : ('审计 ' + rows.length + ' 个会话（有工具调用 ' + active.length + ' 个）：'
+          + '用了 ponder 插件 ' + usedP + ' 个；'
+          + '有工具调用却没跑 ponder ' + (active.length - usedP) + ' 个'
+          + (wantIds.length && rows.some((r) => r.found === false) ? '；其中 ' + rows.filter((r) => r.found === false).length + ' 个会话日志缺失' : ''))
+      return { ok: rows.length > 0, sessions: rows, summary, sessionDir: sdir }
+    },
+  },
 ]

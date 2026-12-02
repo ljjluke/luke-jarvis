@@ -165,6 +165,29 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
     const slot = (execMap[ticketId] = execMap[ticketId] || {})
     slot[assignmentId] = { ...(slot[assignmentId] || {}), ...patch }
     saveExecMap(root, execMap)
+    // v0.16.7：把 childId / 预设同步进任务单本身——否则「任务管理」里看不到员工会话，
+    //   也就无法核查该会话到底用了哪些插件工具（用户实测需求）。
+    try {
+      const fsMod = nodeFs()
+      const pathMod = nodePath()
+      if (fsMod && pathMod) {
+        const tf = pathMod.join(root, '.jarvis', 'tickets', `${String(ticketId)}.json`)
+        if (fsMod.existsSync(tf)) {
+          const t = JSON.parse(fsMod.readFileSync(tf, 'utf8'))
+          const asg = (t.assignments || []).find((a) => String(a.id) === String(assignmentId))
+          if (asg) {
+            if (patch && patch.childId) asg.childId = String(patch.childId)
+            if (patch && patch.provider) asg.provider = String(patch.provider)
+            if (patch && patch.resumedPreset) asg.preset = String(patch.resumedPreset)
+            if (patch && patch.reused) asg.reused = true
+            t.updatedAt = new Date().toISOString()
+            const tmp = tf + '.tmp-' + process.pid
+            fsMod.writeFileSync(tmp, JSON.stringify(t, null, 2))
+            fsMod.renameSync(tmp, tf)
+          }
+        }
+      }
+    } catch { /* 回写失败不影响派活 */ }
   }
 
   /* ── 按角色复用子会话 ────────────────────────────────────────────────
@@ -409,6 +432,9 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
     const provider = pickProvider(runtime)
     if (!provider) throw new Error('无可用 subagent provider（检查组合里是否挂了 subagent-spawn）')
     const parent = captainAgent()
+    // v0.16.7：memberPreset 提前算——复用分支（下面）也要记进任务单用于审计。
+    const _apSvc = (() => { try { const c = getRuntimeContext(); return c && typeof c.get === 'function' ? c.get('agentPresets') : null } catch { return null } })()
+    const memberPreset = pickMemberPreset(_apSvc, assignment && assignment.role, (assignment && assignment.agentPreset) || '')
     const employee = await readEmployee(root, assignment.role)
     const brief = memberBrief(ticket, assignment, employee, root)
     // 第 ④ 层：派发时插件自动落一份 STATUS.md 事实骨架（成员失忆也能从这里恢复）
@@ -426,7 +452,7 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
         ].join('\n')
         await deliverPrompt(runtime, parent, reuseId, content)
         children.add(reuseId)
-        record(ticket.id, assignment.id, { childId: reuseId, provider, role: assignment.role, reused: true, startedAt: new Date().toISOString() })
+        record(ticket.id, assignment.id, { childId: reuseId, provider, role: assignment.role, reused: true, resumedPreset: memberPreset, startedAt: new Date().toISOString() })
         appendEvent(root, 'assignment.reused', { ticketId: ticket.id, assignmentId: assignment.id, role: assignment.role, childId: reuseId })
         watchChild(ticket.id, assignment.id, reuseId, parent)
         return reuseId
@@ -480,8 +506,7 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
     //   （实证：成员会话 agentPreset=jarvis-captain、工具清单无 subagent、ponder 走 PONDER_SOLO=1）。
     // 修：显式指定成员用完整预设 jarvis-org（有 delegation[subagent→can spawn depth2]、tool-fs、bash）。
     // v0.16.2：岗位级预设——优先用「该岗位已注册的 jarvis-role-X」（CEO 用领域知识分配），回退 jarvis-org。
-    const agentPresetsSvc = (() => { try { const c = getRuntimeContext(); return c && typeof c.get === 'function' ? c.get('agentPresets') : null } catch { return null } })()
-    const memberPreset = pickMemberPreset(agentPresetsSvc, assignment && assignment.role, (assignment && assignment.agentPreset) || '')
+
     const spec = {
       provider,
       label,
@@ -504,7 +529,7 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
     const childId = started && String(started.childId || started.id || started.sessionId || '')
     if (!childId) throw new Error('成员会话已创建但未返回 childId')
     children.add(childId)
-    record(ticket.id, assignment.id, { childId, provider, role: assignment.role, startedAt: new Date().toISOString() })
+    record(ticket.id, assignment.id, { childId, provider, role: assignment.role, resumedPreset: memberPreset, startedAt: new Date().toISOString() })
     appendEvent(root, 'assignment.dispatched', { ticketId: ticket.id, assignmentId: assignment.id, role: assignment.role, childId, provider })
     watchChild(ticket.id, assignment.id, childId, parent)
     return childId
