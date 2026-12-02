@@ -21,6 +21,7 @@ import { appendEvent } from '../state/events.js'
 import { getRuntimeContext, getLatestExec, getFsService } from '../runtime.js'
 import { readCompanyState } from '../state/company-io.js'
 import { MEMBER_DELIBERATION, STAGE_DELIBERATION, STUCK_MEETING, ponderTierOf, tierGuidance, tierRequiresPonder } from '../protocol/deliberation.js'
+import { pickMemberPreset } from '../presets-role.js'
 
 const _require = createRequire(import.meta.url)
 function nodeFs() { return _require('node:fs') }
@@ -477,7 +478,9 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
     //   （不挂 delegation/subagent、不挂 tool-bash）→ 成员物理上没有 subagent 工具 → ponder 只能 SOLO
     //   （实证：成员会话 agentPreset=jarvis-captain、工具清单无 subagent、ponder 走 PONDER_SOLO=1）。
     // 修：显式指定成员用完整预设 jarvis-org（有 delegation[subagent→can spawn depth2]、tool-fs、bash）。
-    const memberPreset = String(process.env.JARVIS_MEMBER_PRESET || 'jarvis-org')
+    // v0.16.2：岗位级预设——优先用「该岗位已注册的 jarvis-role-X」（CEO 用领域知识分配），回退 jarvis-org。
+    const agentPresetsSvc = (() => { try { const c = getRuntimeContext(); return c && typeof c.get === 'function' ? c.get('agentPresets') : null } catch { return null } })()
+    const memberPreset = pickMemberPreset(agentPresetsSvc, assignment && assignment.role, (assignment && assignment.agentPreset) || '')
     const spec = {
       provider,
       label,

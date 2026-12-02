@@ -6,6 +6,27 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.2] - 2026-12-02
+
+### 岗位级动态预设：CEO 按领域为岗位分配能力，运行期可新增
+
+用户定调：预设是针对岗位的、动态的——jarvis 开工前按领域找到 CEO，CEO 用领域知识决定各岗位预设；工作过程中出现新岗位时也要能新增预设。
+
+改动：
+- jarvis 插件 inject 加 agentPresets（可运行时注册预设；DSH 服务 agentPresets.register，Duplicate id 抛错、进程内有效）。
+- 新增 src/host/presets-role.js：
+  · rolePresetId(role) → jarvis-role-<岗位>；
+  · registerRolePreset(agentPresets, role, extraPlugins) → 注册/更新岗位预设（公共能力 BASE_PLUGIN_NAMES + 岗位专属已装插件；幂等）；
+  · pickMemberPreset(agentPresets, role, explicit) → 显式 > 该岗位已注册预设 > jarvis-org。
+- 派活（dsh-executor.js）：memberPreset 改用 pickMemberPreset 按岗位选，**不再写死 jarvis-org**。
+- jarvis_provision：分配岗位能力后**直接注册岗位预设**（rolePreset/presetOk 返回），CEO 分配即生效。
+
+边界（如实标注）：
+- register 只进程内有效、重启丢 → 岗位预设重启后需重跑 provision 再注册（后续可加写回 patch 持久化）。
+- preset 的 plugins 必须引用**已装包**（未装的包 mount 会失败）→ 注册前先按 provision 探测已装。
+
+验证：rolePresetId/pickMemberPreset/registerRolePreset 单测通过（注册后按岗位选、幂等、岗位插件入 plugins）；
+inject 含 agentPresets；派活不再写死；691/691 测试。
 ## [0.16.1] - 2026-12-02
 
 ### 放开成员“工作中再起子会话”的预设自选（不再限制死）

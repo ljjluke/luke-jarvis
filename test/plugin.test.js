@@ -5975,3 +5975,34 @@ test('成员预设：spawn 版 tool-subagent 必须配 allowedAgentPresets（否
   const forkBlock = src.slice(forkIdx, forkIdx + 300)
   assert.ok(!/allowedAgentPresets:/ .test(forkBlock), 'fork 版 tool-subagent 不得配 allowedAgentPresets（inheritsParentContext=true 会抛错）')
 })
+
+// ── v0.16.2：岗位级动态预设（CEO 分配即注册，派活按岗位选）──
+test('岗位预设：rolePresetId / pickMemberPreset / registerRolePreset 逻辑', async () => {
+  const m = await import('../src/host/presets-role.js')
+  assert.equal(m.rolePresetId('测试工程师'), 'jarvis-role-测试工程师', '中文岗位名保留')
+  assert.ok(!/\s|\//.test(m.rolePresetId('数据/分析 岗')), '特殊字符必须转下划线，不能出现在 id')
+  // 无服务 → 回退 jarvis-org
+  assert.equal(m.pickMemberPreset(null, '测试工程师'), 'jarvis-org')
+  // mock 注册后 → 按岗位选
+  const map = new Map([['jarvis-org', {}]])
+  const mock = { definitions: map, list: () => [...map.keys()].map((id) => ({ id })), register: async (d) => { map.set(d.id, d); return () => {} } }
+  const r = await m.registerRolePreset(mock, '测试工程师', ['dsh-free-search'])
+  assert.equal(r.ok, true, '注册应成功')
+  assert.equal(m.pickMemberPreset(mock, '测试工程师'), 'jarvis-role-测试工程师', '注册后派活应按岗位选预设')
+  // 岗位专属插件必须进入 preset.plugins（先检查，避免被幂等空注册覆盖）
+  const def = map.get('jarvis-role-测试工程师')
+  assert.ok(def.plugins.some((x) => String(x.name).includes('dsh-free-search')), '岗位专属插件必须进 preset.plugins')
+  // 幂等：重复注册不抛
+  assert.equal((await m.registerRolePreset(mock, '测试工程师', ['dsh-free-search'])).ok, true, '重复注册应幂等')
+})
+test('jarvis 插件 inject 必须含 agentPresets（否则无法动态注册岗位预设）', () => {
+  const src = fs.readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
+  const m = src.match(/export const inject = (\[[^\]]+\])/)
+  assert.ok(m, '应有 inject 声明')
+  assert.ok(/agentPresets/.test(m[1]), 'inject 必须含 agentPresets')
+})
+test('派活处必须按岗位选预设（pickMemberPreset），不能写死 jarvis-org', () => {
+  const src = fs.readFileSync(new URL('../src/host/adapters/dsh-executor.js', import.meta.url), 'utf8')
+  assert.ok(/pickMemberPreset\(/.test(src), '派活必须调 pickMemberPreset 按岗位选预设')
+  assert.ok(!/process\.env\.JARVIS_MEMBER_PRESET \|\| 'jarvis-org'/.test(src), '不应再写死 JARVIS_MEMBER_PRESET || jarvis-org（应走 pickMemberPreset）')
+})

@@ -9,6 +9,7 @@ import { Engine, reasonText } from '../core/index.js'
 import { JsonTicketRepositories } from '../adapters/json-tickets.js'
 import { SECTIONS, EVIDENCE_SECTIONS, COLLAB_FOUR, checkCollabHealth, validateCardShape, assessCardDepth, distillGuide, identifyIndustry, checkContentFingerprint } from '../distill/index.js'
 import { invokeNestedTool } from './contract.js'
+import { registerRolePreset, rolePresetId } from '../presets-role.js'
 import { JARVIS_SYSTEM_PROTOCOL, JARVIS_CULTURE } from '../protocol/index.js'
 import { COORD_TASK_RE, TERMINAL_TASK_STATUS, ACTIVE_TEAM_MARKER_TTL_MS, ACTIVE_TEAM_MAX_AGE_MS, ARCHIVED_TEAM_RE, resolveOwnedTeams, looksLikePluginRepo, stateRootConflict, writeActiveTeamMarker } from '../gates/ownership.js'
 import { listNames, readTextSafe, hasTeamJson, resolveWorkspace, ponderVerifyProjectDir, getFsService, getRuntimeContext, getLatestExec, getResolvedWorkspace, markJarvisSession, isJarvisSession } from '../runtime.js'
@@ -1035,6 +1036,8 @@ export const ORG_TOOLS = [
           installed: { type: 'array', items: { type: 'string' }, description: '当前已装、且与 needed 相关的插件（优先复用）' },
           marketCandidates: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, stars: { type: 'number' }, desc: { type: 'string' } } }, description: '市场候选（按 star 降序），needed 有匹配时才有' },
           plan: { type: 'string', description: 'CEO 可执行清单：该装什么、加到哪个预设、怎么让该岗用上' },
+          rolePreset: { type: 'string', description: '该岗位的预设 id（jarvis-role-X）——派活时自动选用' },
+          presetOk: { type: 'boolean', description: '岗位预设是否已成功注册进运行时' },
           verdict: { type: 'string' },
         },
         required: ['role', 'verdict'],
@@ -1105,7 +1108,15 @@ export const ORG_TOOLS = [
       }
       lines.push(`  · 挂载：员工能力 = 预设 plugins 列表（agentPreset 创建时定死）→ 把这些插件加进该岗位使用的预设（或统一 jarvis-org），再派活`)
       lines.push(`  · 公共能力（不占岗位专属）：${publicCapabilities.join('；')}`)
-      return { role, publicCapabilities, installed: installedRelated, marketCandidates, plan: lines.join('\n'), verdict: lines.join(' | ') }
+      // v0.16.2：注册/更新岗位预设（CEO 分配即生效，工作过程中新岗位也能新增）
+      let presetResult = null
+      try {
+        const ap = (() => { try { const c = getRuntimeContext(); return c && typeof c.get === 'function' ? c.get('agentPresets') : null } catch { return null } })()
+        presetResult = await registerRolePreset(ap, role, installedRelated)
+        if (presetResult.ok) lines.push(`  · 已注册岗位预设 ${presetResult.id}（派活时自动选用；含公共能力 + 已装岗位插件）`)
+        else lines.push(`  · 岗位预设注册未完成：${presetResult.reason}（可先装插件再重调本工具）`)
+      } catch (e) { lines.push(`  · 岗位预设注册异常：${String((e && e.message) || e)}`) }
+      return { role, publicCapabilities, installed: installedRelated, marketCandidates, plan: lines.join('\n'), rolePreset: presetResult && presetResult.id || rolePresetId(role), presetOk: !!(presetResult && presetResult.ok), verdict: lines.join(' | ') }
     },
   },
 ]
