@@ -5437,7 +5437,7 @@ test('能力台：执行只允许 jarvis_*，未知/越权/无会话都明确拒
   assert.ok(/未知工具/.test(r2.error))
   const r3 = await runCommand({ ctx, projectDir: proj, tool: 'jarvis_snapshot', args: {}, agent: null })
   assert.strictEqual(r3.ok, false)
-  assert.ok(/活动会话/.test(r3.error))
+  assert.ok(/活跃会话/.test(r3.error))
 })
 
 test('能力台：真实走 tools.execute（透传 agent + 自动补 projectDir + 落 command 事件）', async () => {
@@ -5655,7 +5655,7 @@ test('能力台全部工具名通过白名单（不漏任何一个，数量随 T
     const out = await runCommand({ ctx, projectDir: proj, tool: t.name, args: {}, agent: null })
     // 允许两类"前置拒绝"（缺必填 / 没会话），但不许是"白名单拦下"或"未知工具"
     assert.ok(!/只允许调用 jarvis_|未知工具/.test(out.error), `${t.name} 不该被白名单/未知工具拦下：${out.error}`)
-    assert.ok(/活动会话|缺少必填参数/.test(out.error), `${t.name} 的拒绝理由要明确：${out.error}`)
+    assert.ok(/活跃会话|缺少必填参数/.test(out.error), `${t.name} 的拒绝理由要明确：${out.error}`)
   }
 })
 

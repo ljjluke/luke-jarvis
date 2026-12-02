@@ -133,7 +133,10 @@ export async function runCommand({ ctx, projectDir, tool, args, agent, signal })
   if (!toolsSvc || typeof toolsSvc.execute !== 'function') {
     return { ok: false, tool: spec.name, error: '宿主没有 tools 服务，能力台不可用' }
   }
-  if (!agent) return { ok: false, tool: spec.name, error: '没有绑定活动会话：先在 DSH 里开一个会话（或带 ?agent=<会话id>）' }
+  if (!agent) return {
+    ok: false, tool: spec.name,
+    error: `工作区 ${projectDir} 没有活跃会话（为避免把文件写到其它项目，本次调用已拒绝）——请先在该工作区打开一个会话，或带 ?agent=<该工作区的会话id>`,
+  }
   const startedAt = Date.now()
   const callId = `jarvis-ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   // 架构变更（对齐 dsh-superagent）：执行与 command 事件审计统一走 core Engine
