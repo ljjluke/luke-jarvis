@@ -6346,3 +6346,33 @@ test('command / chat 端点：不得静默跨工作区（源码必须拒绝 mism
   assert.ok(/避免把文件写到错误的工作区/.test(src), '拒绝文案须说明原因')
   assert.ok(!/\|\| list\[list\.length - 1\]/.test(src), 'chat 端点不得用「任意会话」做兜底')
 })
+
+// ── v0.16.10：空工作区初始化通道（仅 jarvis_store scaffold）──
+test('runCommand：allowNoAgent 只对有该标志的调用放行无会话执行', async () => {
+  const { runCommand } = await import('../src/host/state/command.js')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nnagent-'))
+  fs.mkdirSync(path.join(dir, '.jarvis'), { recursive: true })
+  const ctx = { get: () => ({ execute: async () => ({ isError: false, value: {} }) }) }
+  try {
+    // 无 allowNoAgent + 无 agent → 必须拒绝
+    const r1 = await runCommand({ ctx, projectDir: dir, tool: 'jarvis_store', args: { mode: 'scaffold' }, agent: null })
+    assert.equal(r1.ok, false)
+    assert.ok(/没有活跃会话/.test(r1.error), '默认必须拒绝无会话：' + r1.error)
+    // 带 allowNoAgent + 无 agent → 不应因"没会话"被拒（可能因别的前置失败，但错误里不能是"没有活跃会话"）
+    const r2 = await runCommand({ ctx, projectDir: dir, tool: 'jarvis_store', args: { mode: 'scaffold' }, agent: null, allowNoAgent: true })
+    assert.ok(!/没有活跃会话/.test(String(r2.error || '')), '初始化通道不应因缺会话被拒：' + (r2.error || ''))
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+test('command 端点：初始化通道只认 jarvis_store + mode=scaffold（源码契约）', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
+  assert.ok(/isScaffoldInit/.test(src), '应有初始化通道判定')
+  // 只要初始化通道的判定代码块里同时出现 jarvis_store 与 scaffold 即可（不锁具体格式）
+  const i0 = src.indexOf('const isScaffoldInit')   // 找定义处，不是引用处
+  const block = src.slice(i0, i0 + 600)
+  assert.ok(block.includes("'jarvis_store'") && block.includes("'scaffold'"), '初始化通道必须同时限定工具与 mode：' + block.slice(0, 300))
+  assert.ok(/allowNoAgent: isScaffoldInit/.test(src), 'allowNoAgent 必须只跟随初始化通道')
+})

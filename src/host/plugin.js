@@ -1141,21 +1141,43 @@ export function apply(ctx, config) {
               if (body && body.__error) return sendJsonLocal(res, 400, { ok: false, error: body.__error })
               const tool = String((body && body.tool) || '').trim()
               if (!tool) return sendJsonLocal(res, 400, { ok: false, error: '缺少 tool' })
+              // v0.16.10：初始化通道——jarvis_store(mode=scaffold) 允许「存在但还没有 .jarvis/」的目录。
+              //   白名单（safeWorkspaceArg）是 P0 越权读取防护，不能整体放宽；但"第一次初始化"
+              //   不该逼用户先去 UI 开会话。放行面收窄到：只此一个工具的 scaffold 模式，
+              //   且它只创建 .jarvis/ 骨架、不读用户文件 → 越权读取风险不成立。
+              const isScaffoldInit = (() => {
+                try {
+                  const b = body || {}
+                  return String(b.tool || '') === 'jarvis_store' && String((b.args || {}).mode || '').trim() === 'scaffold'
+                } catch { return false }
+              })()
+              let askedRaw = ''
+              try { const m = String((req && req.url) || '').match(/[?&]workspace=([^&]+)/); if (m) askedRaw = decodeURIComponent(m[1]) } catch { /* 忽略 */ }
               let projectDir = ''
               try { projectDir = requestWorkspace(ctx, req) } catch { projectDir = '' }
+              if (!projectDir && isScaffoldInit && askedRaw) {
+                // 初始化通道：只要求"存在且是目录"，随后由 jarvis_store 自己建 .jarvis/
+                try {
+                  const fsx2 = _require('node:fs')
+                  const px2 = _require('node:path')
+                  if (/^\/|^[A-Za-z]:[\\/]/.test(askedRaw) && fsx2.existsSync(askedRaw) && fsx2.statSync(askedRaw).isDirectory()) {
+                    projectDir = px2.resolve(askedRaw)
+                  }
+                } catch { /* 非法 → 保持空，下面报错 */ }
+              }
               if (!projectDir) return sendJsonLocal(res, 200, { ok: false, tool, error: '没有解析到工作区（带 ?workspace=<项目绝对路径>）' })
               // v0.16.9：显式传了 workspace 但被白名单拒（空目录无 .jarvis/）时，别静默回退到
               //   别的工作区——那会让用户以为操作的是自己请求的目录。明确告诉他为什么被拒。
               try {
-                const asked = String((req && req.url) || '').match(/[?&]workspace=([^&]+)/)
-                if (asked && asked[1]) {
-                  const want = decodeURIComponent(asked[1])
-                  const safe = (typeof safeWorkspaceArg === 'function') ? safeWorkspaceArg(want) : want
-                  if (!safe) {
+                if (askedRaw) {
+                  const safe = (typeof safeWorkspaceArg === 'function') ? safeWorkspaceArg(askedRaw) : askedRaw
+                  const viaInit = isScaffoldInit && projectDir === _require('node:path').resolve(askedRaw)
+                  if (!safe && !viaInit) {
                     return sendJsonLocal(res, 200, {
                       ok: false, tool,
-                      error: `请求的工作区 ${want} 未通过白名单（需要目录已存在且含 .jarvis/ 或 .agent-teams/）。`
-                        + `请先在该目录开一个 DSH 会话让插件初始化，或手动创建 ${want}/.jarvis/ 后重试。`
+                      error: `请求的工作区 ${askedRaw} 未通过白名单（需要目录已存在且含 .jarvis/ 或 .agent-teams/）。`
+                        + `如需初始化该工作区：用 jarvis_store(mode="scaffold") 先建 .jarvis/；`
+                        + `或先在该目录开一个 DSH 会话让插件初始化。`
                         + `（本次调用已拒绝，未回退到其它工作区。）`,
                     })
                   }
@@ -1189,6 +1211,7 @@ export function apply(ctx, config) {
                 tool,
                 args: (body && body.args) || {},
                 agent,
+                allowNoAgent: isScaffoldInit,
                 signal: AbortSignal.timeout(120000),
               })
               return sendJsonLocal(res, 200, { ...out, workspace: projectDir })

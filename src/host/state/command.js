@@ -116,7 +116,7 @@ export function sessionFacts(agents) {
  * 执行一个 UI 发起的工具调用。
  * @returns {{ok:boolean, tool:string, result?:string, value?:unknown, error?:string, denied?:boolean, elapsedMs?:number}}
  */
-export async function runCommand({ ctx, projectDir, tool, args, agent, signal }) {
+export async function runCommand({ ctx, projectDir, tool, args, agent, signal, allowNoAgent }) {
   const name = String(tool)
   if (!INVOKABLE.test(name)) return { ok: false, tool: name, error: `只允许调用 jarvis_* 工具（收到：${name}）` }
   const spec = TOOLS.find((t) => t.name === name)
@@ -133,7 +133,9 @@ export async function runCommand({ ctx, projectDir, tool, args, agent, signal })
   if (!toolsSvc || typeof toolsSvc.execute !== 'function') {
     return { ok: false, tool: spec.name, error: '宿主没有 tools 服务，能力台不可用' }
   }
-  if (!agent) return {
+  // v0.16.10：初始化通道（jarvis_store scaffold）允许无会话——空工作区第一次必然没有 agent。
+  //   其它工具一律仍要求活跃会话（工具执行依赖 agent 的 ctx）。
+  if (!agent && !allowNoAgent) return {
     ok: false, tool: spec.name,
     error: `工作区 ${projectDir} 没有活跃会话（为避免把文件写到其它项目，本次调用已拒绝）——请先在该工作区打开一个会话，或带 ?agent=<该工作区的会话id>`,
   }
