@@ -1444,7 +1444,7 @@ export const DELIVER_TOOLS = [
                 origin: { type: 'string' },
                 depth: { type: 'number' },
                 callCount: { type: 'number' },
-                tools: { type: 'object', additionalProperties: { type: 'number' } },
+                tools: { type: 'object', additionalProperties: true }, // DSH 要求 additionalProperties 为布尔
                 usedPonder: { type: 'boolean' },
                 ponderTools: { type: 'array', items: { type: 'string' } },
                 jarvisToolKinds: { type: 'number' },

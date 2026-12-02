@@ -6303,3 +6303,26 @@ test('任务单派活后应可追溯到 childId（executor record 回写 ticket�
   assert.ok(hoistIdx !== -1 && reuseIdx !== -1, '应能找到两处锚点')
   assert.ok(hoistIdx < reuseIdx, 'memberPreset 必须在 findReusableChild 之前定义（否则复用分支引用未定义变量）')
 })
+
+// ── v0.16.7 补：DSH 的 JSON Schema 只支持 additionalProperties 为布尔值 ──
+// 实证：写成 additionalProperties: { type: 'number' } 会导致
+//   JsonSchemaError: ... additionalProperties must be a boolean
+//   → jarvis-core 整个插件激活失败（office 404、所有 jarvis_* 工具消失）。
+test('所有 jarvis 工具的 output schema：additionalProperties 必须是布尔（DSH 契约）', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '../src/host/tools')
+  const bad = []
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith('.js')) continue
+    const src = fs.readFileSync(path.join(dir, f), 'utf8')
+    // 匹配 additionalProperties: { ... } （对象形式，非法）
+    const re = /additionalProperties:\s*\{/g
+    let m
+    while ((m = re.exec(src))) {
+      const line = src.slice(0, m.index).split('\n').length
+      bad.push(f + ':' + line)
+    }
+  }
+  assert.deepStrictEqual(bad, [], 'additionalProperties 只能是 true/false，不能是对象：' + bad.join(', '))
+})

@@ -6,6 +6,38 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.8] - 2026-12-02
+### 修复 0.16.7 引入的致命缺陷：output schema 的 additionalProperties 写成对象 → jarvis 整个插件激活失败
+
+**现象**：部署 0.16.7 后 `/jarvis-office/` 404、所有 `jarvis_*` 工具消失。
+启动日志：
+
+```
+dsh: warning: 1 entry did not activate
+jarvis-core (luke-jarvis): JsonSchemaError: unsupported JSON schema:
+  schema.properties.sessions.items.properties.tools.additionalProperties must be a boolean
+```
+
+**根因**：`jarvis_session_audit` 的 output schema 里写了
+`tools: { type: 'object', additionalProperties: { type: 'number' } }`。
+DSH 的 `assertSupportedJsonSchema` 只接受 `additionalProperties` 为**布尔值**（true/false），
+不接受 schema 对象。注册失败 → `jarvis-core` 整个 entry 不激活 → 插件所有工具与路由都不存在。
+
+**为什么测试没抓到**：单元测试不跑 DSH 的 JSON schema 校验器，只在真实宿主注册时才触发。
+
+修复与加固：
+
+- schema 改为 `additionalProperties: true`（类型约束让位给运行时精度，字段仍全声明）。
+- 新增回归测试：扫描 `src/host/tools/*.js`，禁止出现 `additionalProperties: {`（对象形式），
+  报错信息直接点明"DSh 契约要求布尔"。
+- 验证：重启后 `/api/jarvis/summary` 200、`/jarvis-office/` 200、启动日志无 JsonSchemaError；
+  704/704 测试通过。
+
+**附带排查**（未改配置，仅记录）：本机有两条启动路径都会绑 3080——
+systemd 的 `dsh-web.service` 与 dsh-doctor 的 `managedLaunch`。
+历史日志里有 86 条 `EADDRINUSE`，多来自手工 nohup 启动与 systemd 实例抢端口。
+**正确重启方式：`systemctl restart dsh-web.service`**（不要手工 nohup）。
+
 ## [0.16.7] - 2026-12-02
 ### 任务管理可追溯员工会话 + 新增 jarvis_session_audit（查「员工到底用没用 DSH 插件」）
 
