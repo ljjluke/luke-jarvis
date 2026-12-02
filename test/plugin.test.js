@@ -6071,14 +6071,16 @@ test('jarvis_ponder_check：插件 run 目录用 completed 顺序核验；旧格
 })
 
 // ── v0.16.3：根层挂载契约（成员可见 ponder_* 的机制，不靠预设内重复挂载）──
-test('根层契约：岗位预设清单不得重复挂 ponder-skill（section 名全局唯一，重复会冲突）；provider 解析能识别插件形态', async () => {
+test('根层契约：岗位预设清单不含 ponder-skill（公共能力由根层提供）；provider 解析能识别插件形态', async () => {
   const fs = await import('node:fs')
   const path = await import('node:path')
   // ① 岗位预设基础清单里不能含 ponder-skill —— 它由根层挂载、全预设继承
   const roleSrc = fs.readFileSync(new URL('../src/host/presets-role.js', import.meta.url), 'utf8')
   const baseBlock = (roleSrc.match(/const BASE_PLUGIN_NAMES = \[(.*?)\]/s) || [])[1] || ''
   assert.ok(baseBlock.length > 0, '应能解析 BASE_PLUGIN_NAMES')
-  assert.ok(!/ponder-skill/.test(baseBlock), 'ponder-skill 不得进岗位预设基础清单（重复挂载会和根层 ponder:protocol section 冲突）')
+  const baseCodeOnly = baseBlock.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
+  assert.ok(!/ponder-skill/.test(baseCodeOnly), 'ponder-skill 不得进岗位预设基础清单（重复挂载会和根层 ponder:protocol section 冲突）')
+  assert.ok(!/luke-jarvis/.test(baseCodeOnly), 'luke-jarvis 也不得重挂（根层已挂）')
   // ② plugin.js 必须带根层挂载自检（包已装但没挂 = 成员看不到工具，要明确告警）
   const pluginSrc = fs.readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
   assert.ok(/ponder-core/.test(pluginSrc), 'apply() 必须自检根层 ponder-core 挂载')
@@ -6089,5 +6091,82 @@ test('根层契约：岗位预设清单不得重复挂 ponder-skill（section �
     const c = rt.ponderContractOk(dir)
     assert.equal(c.provider, 'plugin', '插件目录契约自检的 provider 必须是 plugin')
     assert.ok(c.ok, '插件形态契约必须通过：' + c.reason)
+  }
+})
+
+// ── v0.16.4：岗位预设真正可用化（不重挂根层插件 / 持久化 / broken 回退 / 成员须知可见）──
+test('岗位预设基础清单不含 luke-jarvis / ponder-skill（公共能力由根层提供，避免重复声明漂移）', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('../src/host/presets-role.js', import.meta.url), 'utf8')
+  const base = (src.match(/const BASE_PLUGIN_NAMES = \[(.*?)\]/s) || [])[1] || ''
+  assert.ok(base.length > 0, '应能解析 BASE_PLUGIN_NAMES')
+  // 去掉注释行后再断言（注释里会出现这两个名字作为说明）
+  const codeOnly = base.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
+  assert.ok(!/\bluke-jarvis\b/.test(codeOnly), '岗位预设不列 luke-jarvis（公共能力由根层提供）')
+  assert.ok(!/ponder-skill/.test(codeOnly), 'ponder-skill 不进岗位预设清单（根层已挂）')
+  assert.ok(/dsh-tool-bash/.test(codeOnly) && /dsh-tool-fs/.test(codeOnly), '基础能力仍需显式列出')
+})
+test('岗位预设持久化：角色预设 ID 稳定、读写往返、restore 幂等', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const m = await import('../src/host/presets-role.js')
+  assert.equal(m.rolePresetId('测试工程师'), 'jarvis-role-测试工程师')
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-presets-'))
+  fs.mkdirSync(path.join(home, 'profiles', 'web'), { recursive: true })
+  const store = m.rolePresetsStorePath(home, 'web')
+  assert.ok(store && store.endsWith('jarvis-role-presets.json'), '存储路径应在 profile 目录下')
+  // 空读
+  assert.deepEqual(m.loadRolePresets(store), [])
+  // upsert 两次（同 id 去重）
+  assert.equal(m.rememberRolePreset(store, { id: 'jarvis-role-测试工程师', role: '测试工程师', extraPlugins: ['dsh-vitest'] }), true)
+  assert.equal(m.rememberRolePreset(store, { id: 'jarvis-role-测试工程师', role: '测试工程师', extraPlugins: ['dsh-vitest', 'dsh-coverage'] }), true)
+  const rows = m.loadRolePresets(store)
+  assert.equal(rows.length, 1, '同 id 应 upsert 不重复')
+  assert.deepEqual(rows[0].extraPlugins, ['dsh-vitest', 'dsh-coverage'], '后写覆盖')
+  // restoreRolePresets：mock 服务
+  const map = new Map()
+  const mock = { definitions: map, list: () => [...map.keys()].map((id) => ({ id })), register: async (d) => { map.set(d.id, d); return () => {} } }
+  const r = await m.restoreRolePresets(mock, store)
+  assert.ok(r.restored.includes('jarvis-role-测试工程师'), 'restore 应恢复该预设（restored=' + JSON.stringify(r.restored) + '）')
+  // 幂等：再 restore 一次不抛
+  const r2 = await m.restoreRolePresets(mock, store)
+  assert.equal(r2.failed.length, 0, '重复恢复不应失败：' + JSON.stringify(r2.failed))
+  fs.rmSync(home, { recursive: true, force: true })
+})
+test('pickMemberPreset：broken 预设回退 jarvis-org（选中坏预设会让派活失败）', async () => {
+  const m = await import('../src/host/presets-role.js')
+  const id = m.rolePresetId('测试工程师')
+  const map = new Map([['jarvis-org', {}], [id, { broken: 'tool already registered' }]])
+  const mock = { definitions: map, list: () => [...map.keys()].map((x) => ({ id: x })) }
+  assert.equal(m.pickMemberPreset(mock, '测试工程师'), 'jarvis-org', 'broken 预设必须回退')
+  // 健康记录照常选中
+  map.set(id, {})
+  assert.equal(m.pickMemberPreset(mock, '测试工程师'), id, '健康预设应被选中')
+})
+test('jarvis_member_brief：输出岗位能力段（无岗位预设也说明公共能力）', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const { REVIEW_TOOLS } = await import('../src/host/tools/review.js')
+  const def = REVIEW_TOOLS.find((t) => t.name === 'jarvis_member_brief')
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-brief-'))
+  fs.mkdirSync(path.join(home, 'profiles', 'web'), { recursive: true })
+  const m = await import('../src/host/presets-role.js')
+  const store = m.rolePresetsStorePath(home, 'web')
+  m.rememberRolePreset(store, { id: 'jarvis-role-数据分析师', role: '数据分析师', extraPlugins: ['dsh-duckdb'] })
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const r = await def.execute({ roleName: '数据分析师', projectDir: os.tmpdir() })
+    assert.ok(/岗位专属能力/.test(r.brief), '有岗位预设时必须给岗位能力段')
+    assert.ok(r.brief.includes('dsh-duckdb'), '必须列出该岗位专属插件')
+    const r2 = await def.execute({ roleName: '前端工程师', projectDir: os.tmpdir() })
+    assert.ok(/岗位能力/.test(r2.brief), '无岗位预设也要给公共能力说明')
+    assert.ok(/jarvis-org/.test(r2.brief), '说明走公共预设')
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    fs.rmSync(home, { recursive: true, force: true })
   }
 })

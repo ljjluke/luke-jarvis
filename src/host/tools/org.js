@@ -9,7 +9,7 @@ import { Engine, reasonText } from '../core/index.js'
 import { JsonTicketRepositories } from '../adapters/json-tickets.js'
 import { SECTIONS, EVIDENCE_SECTIONS, COLLAB_FOUR, checkCollabHealth, validateCardShape, assessCardDepth, distillGuide, identifyIndustry, checkContentFingerprint } from '../distill/index.js'
 import { invokeNestedTool } from './contract.js'
-import { registerRolePreset, rolePresetId } from '../presets-role.js'
+import { registerRolePreset, rolePresetId, rememberRolePreset, rolePresetsStorePath } from '../presets-role.js'
 import { JARVIS_SYSTEM_PROTOCOL, JARVIS_CULTURE } from '../protocol/index.js'
 import { COORD_TASK_RE, TERMINAL_TASK_STATUS, ACTIVE_TEAM_MARKER_TTL_MS, ACTIVE_TEAM_MAX_AGE_MS, ARCHIVED_TEAM_RE, resolveOwnedTeams, looksLikePluginRepo, stateRootConflict, writeActiveTeamMarker } from '../gates/ownership.js'
 import { listNames, readTextSafe, hasTeamJson, resolveWorkspace, ponderVerifyProjectDir, getFsService, getRuntimeContext, getLatestExec, getResolvedWorkspace, markJarvisSession, isJarvisSession } from '../runtime.js'
@@ -1113,8 +1113,19 @@ export const ORG_TOOLS = [
       try {
         const ap = (() => { try { const c = getRuntimeContext(); return c && typeof c.get === 'function' ? c.get('agentPresets') : null } catch { return null } })()
         presetResult = await registerRolePreset(ap, role, installedRelated)
-        if (presetResult.ok) lines.push(`  · 已注册岗位预设 ${presetResult.id}（派活时自动选用；含公共能力 + 已装岗位插件）`)
-        else lines.push(`  · 岗位预设注册未完成：${presetResult.reason}（可先装插件再重调本工具）`)
+        if (presetResult.ok) {
+          lines.push(`  · 已注册岗位预设 ${presetResult.id}（派活时自动选用；含公共能力[根层继承] + 已装岗位插件）`)
+          // v0.16.4：持久化——register 是进程内 Map，dsh-web 重启会丢；落盘后启动时自动恢复。
+          try {
+            const profile = String(process.env.DSH_PROFILE || 'web').trim() || 'web'
+            const home = String(process.env.DSH_HOME || path.join(_require('node:os').homedir(), '.dsh'))
+            const storePath = rolePresetsStorePath(home, profile)
+            const saved = rememberRolePreset(storePath, { id: presetResult.id, role, extraPlugins: installedRelated })
+            lines.push(saved ? `  · 已持久化（重启后自动恢复）：${storePath}` : `  · ⚠️ 未能持久化岗位预设（重启后会丢失；检查 profile 目录写权限）`)
+          } catch (e) { lines.push(`  · ⚠️ 持久化异常：${String((e && e.message) || e)}`) }
+        } else {
+          lines.push(`  · 岗位预设注册未完成：${presetResult.reason}（可先装插件再重调本工具）`)
+        }
       } catch (e) { lines.push(`  · 岗位预设注册异常：${String((e && e.message) || e)}`) }
       return { role, publicCapabilities, installed: installedRelated, marketCandidates, plan: lines.join('\n'), rolePreset: presetResult && presetResult.id || rolePresetId(role), presetOk: !!(presetResult && presetResult.ok), verdict: lines.join(' | ') }
     },

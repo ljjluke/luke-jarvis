@@ -13,6 +13,7 @@ import { MEMBER_DELIBERATION, DELIBERATION_MARK } from '../protocol/deliberation
 import { COORD_TASK_RE, TERMINAL_TASK_STATUS, ACTIVE_TEAM_MARKER_TTL_MS, ACTIVE_TEAM_MAX_AGE_MS, ARCHIVED_TEAM_RE, resolveOwnedTeams, looksLikePluginRepo, stateRootConflict, writeActiveTeamMarker } from '../gates/ownership.js'
 import { findRoleCard, cardStructureOk, CARD_SECTION_MARK } from '../state/cards.js'
 import { listNames, readTextSafe, hasTeamJson, resolveWorkspace, ponderVerifyProjectDir, getFsService, getRuntimeContext, getLatestExec, getResolvedWorkspace, markJarvisSession, isJarvisSession, resolvePonderDir, ponderContractOk } from '../runtime.js'
+import { rolePresetsStorePath, loadRolePresets } from '../presets-role.js'
 import { MEMORY_MAX_AGE_MS, checkMemoryFresh, _readGates, _memoryState, recordGate, _flowState } from '../gates/store.js'
 import { JARVIS_STAGES, STAGE_LABELS, STAGE_GATE, STAGE_DENY, PAID_WORK_TOOLS, computeStage, renderStage, jarvisStageGate, captainExecutionGuard } from '../gates/stage.js'
 import { TEAM_TOOLS, jarvisFlowGuard } from '../gates/flow.js'
@@ -296,6 +297,34 @@ export const REVIEW_TOOLS = [
             '- 没有卡就派活 = 成员只能凭模型默认思路做，等于「名义蒸馏、实际没按大佬方式工作」。',
           ].join('\n')
 
+      // v0.16.4：本岗位可用插件（岗位预设 = 公共能力[根层继承] + 岗位专属增量）。
+      // 成员需要知道自己这台工位多了什么能力（否则只会用最基础的工具，岗位插件形同虚设）。
+      const rolePluginsBlock = (() => {
+        try {
+          const profile = String(process.env.DSH_PROFILE || 'web').trim() || 'web'
+          const storePath = rolePresetsStorePath(String(process.env.DSH_HOME || home + '/.dsh'), profile)
+          const rows = loadRolePresets(storePath)
+          const roleId = 'jarvis-role-' + String(role).trim().replace(/[^A-Za-z0-9一-龥]/g, '_').replace(/_+/g, '_')
+          const hit = rows.find((x) => x.role === role || x.id === roleId)
+          if (hit && hit.extraPlugins && hit.extraPlugins.length) {
+            return [
+              '',
+              '## 岗位专属能力（你的工位比通用员工多了这些插件）',
+              `- 预设：${hit.id}（岗位「${role}」）`,
+              `- 专属插件：${hit.extraPlugins.join('、')}`,
+              '- 这些插件会注册额外的工具/技能，**开工前先看自己工具清单里有哪些**（尤其是岗位专属的），能用就用；',
+              '- 公共能力（bash/fs/搜索/web/ponder 思考器/jarvis_* 协同工具）全员共享，不用在岗位里重复列。',
+            ].join('\n')
+          }
+          return [
+            '',
+            '## 岗位能力',
+            '- 你当前走公共预设（jarvis-org）：bash / 文件读写 / 搜索 / web / ponder 思考器 / jarvis_* 协同工具全部可用。',
+            '- 若该岗位需要额外插件能力（如测试框架、数据分析、图像处理），派活方应先用 jarvis_provision 为该岗位注册专属预设再派活。',
+          ].join('\n')
+        } catch { return '' }
+      })()
+
       // ⛔ 缺卡横幅（v0.20）：原警告埋在 brief 中段（6000+ 字之后），成员和派活方
       // 都看不到——用户实测「看不到子任务的蒸馏角色」正是这个。提到最顶部，第一眼可见。
       const noCardBanner = card ? '' : [
@@ -380,6 +409,7 @@ export const REVIEW_TOOLS = [
         '- **声称"已完成/已改好"之前，先自己回看产物确认它真的变了且符合要求**（文件读回/看 diff；改在副本/备份上=没改）；没成功就如实说没成功。',
         '',
         cardBlock,
+        rolePluginsBlock,
         '',
         task ? '## 五、你的本次任务\n' + task : '## 五、你的本次任务\n（见派活消息/任务描述）',
         '',

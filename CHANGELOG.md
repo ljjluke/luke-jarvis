@@ -6,6 +6,44 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.4] - 2026-12-02
+### 岗位预设真正可用化：持久化、防选中坏预设、成员须知可见岗位能力
+
+上一版（0.16.3）把 ponder 插件打通了；本版修的是"CEO 给岗位分配的专属插件，员工到底用不用得上"。
+
+**实证澄清（先纠正一条上一版的错误推断）**：
+
+- 工具名冲突只发生在**同一个 scope** 内（`NamedEntries.insert` 见重名抛 `tool "..." is already registered in this scope`）；
+  不同 scope 各建一表，同名**合法**——根层 `jarvis-core` 在 dump-config 里出现两处仍正常运行即证。
+- 因此"岗位预设重挂 luke-jarvis 必然炸"**不成立**。岗位预设是独立 scope，再挂一份并不冲突。
+- 真正的机制是：公共能力（jarvis_* / ponder_* / bash / fs / web）由**根层**提供服务、
+  所有预设会话都能看到（实证：`jarvis-captain` 预设只列 15 行、不含 luke-jarvis，其真实会话工具清单仍是
+  jarvis_* 38 个 + ponder_* 5 个）。
+- `jarvis_provision → registerRolePreset` 注册的岗位预设，经 `startActivation({ request: { agentPreset } })`
+  **会真挂载**（全局 dsh 的 subagent 0.2.2-rc.1 `applyChildComposition` → `presets.mount`）；
+  `allowedAgentPresets` 白名单只约束"模型在工具参数里自选预设"，**不拦 jarvis 派活直传**。
+
+改动：
+
+- **presets-role.js**
+  - 基础清单不含 `luke-jarvis` / `ponder-skill`（公共能力由根层提供，避免重复声明漂移；注释附实证说明）。
+  - `registerRolePreset(agentPresets, role, extraPlugins, explicitId?)` 支持显式 id（恢复时保 id）。
+  - 新增持久化三件套：`rolePresetsStorePath(dshHome, profile)` /
+    `rememberRolePreset(storePath, entry)`（原子 upsert 写）/ `loadRolePresets` / `restoreRolePresets`。
+    存储文件 = `<dshHome>/profiles/<profile>/jarvis-role-presets.json`（独立文件，不碰
+    `cordis.patch.yml` 的 `presets:auto` 区，避免与 `build-preset-patches.mjs --check` 的漂移冲突）。
+  - `pickMemberPreset`：选中前检查记录 `broken`——activate 失败的预设直接回退 jarvis-org
+    （否则 `presets.mount` 抛错会让成员创建失败且难排查）。
+- **plugin.js**（apply 启动恢复）：懒注入 `agentPresets` 后 `restoreRolePresets(storePath)` 重注册
+  （幂等；成功 info、失败 warn，均不阻断加载）。解决"register 是进程内 Map、dsh-web 重启即丢"。
+- **org.js**（jarvis_provision）：注册成功后 `rememberRolePreset` 落盘，并在 plan 里明示持久化路径与失败告警。
+- **review.js**（jarvis_member_brief）：新增「岗位专属能力」段——读出该岗位预设的专属插件清单写进须知，
+  让成员知道自己这台工位多了什么工具（有岗位预设→列专属插件；无→说明走公共预设 + 提示先 provision）。
+
+验证：698/698 测试通过（新增 4 条：清单不含根层插件、持久化读写与 restore 幂等、broken 回退、
+成员须知岗位能力段）；mock 端到端跑通"注册→持久化→模拟重启恢复→派活选预设"；
+`NamedEntries` 同 scope 重名抛错 / 跨 scope 同名合法 的最小实证。
+
 ## [0.16.3] - 2026-12-02
 ### 适配 ponder 插件化：思考器由「外部 skill」切换为「DSH 插件 ponder-skill」
 

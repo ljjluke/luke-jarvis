@@ -30,6 +30,7 @@ import { collect, listTrash } from './adapters/trash.js'
 import { SECTIONS, EVIDENCE_SECTIONS, COLLAB_FOUR, checkCollabHealth, validateCardShape, assessCardDepth, distillGuide, identifyIndustry, checkContentFingerprint } from './distill/index.js'
 import { JARVIS_SYSTEM_PROTOCOL, JARVIS_CULTURE } from './protocol/index.js'
 import { COORD_TASK_RE, TERMINAL_TASK_STATUS, ACTIVE_TEAM_MARKER_TTL_MS, ACTIVE_TEAM_MAX_AGE_MS, ARCHIVED_TEAM_RE, resolveOwnedTeams, looksLikePluginRepo, stateRootConflict, writeActiveTeamMarker } from './gates/ownership.js'
+import { restoreRolePresets, rolePresetsStorePath } from './presets-role.js'
 import { setRuntimeContext, rememberExec, getRuntimeContext, getLatestExec, getResolvedWorkspace, resolveWorkspace, ponderVerifyProjectDir, getFsService, listNames, readTextSafe, hasTeamJson, markJarvisSession, isJarvisSession, resolvePonderDir, ponderContractOk } from './runtime.js'
 import { boardFilePath, readBoardItems, writeBoardItems, nextBoardId } from './state/board.js'
 import { companyStateFile, readCompanyState, writeCompanyState, syncCompanyState } from './state/company.js'
@@ -657,6 +658,31 @@ export function apply(ctx, config) {
         }
       } catch { /* 自检失败不阻断 */ }
     } catch { /* skill 同步失败绝不能阻断插件加载 */ }
+    // v0.16.4：岗位预设持久化恢复——register 是进程内存 Map，dsh-web 重启即丢。
+    // 持久化在 <dshHome>/profiles/<name>/jarvis-role-presets.json；启动时重注册（幂等）。
+    // agentPresets 可能晚于本插件就绪 → 懒注入，拿到服务再恢复；失败只告警不阻断。
+    try {
+      const profileName = String(process.env.DSH_PROFILE || 'web').trim() || 'web'
+      const _osH = _require('node:os')
+      const _pathH = _require('node:path')
+      const dshHomeForRoles = String(process.env.DSH_HOME || _pathH.join(_osH.homedir(), '.dsh'))
+      const storePath = rolePresetsStorePath(dshHomeForRoles, profileName)
+      const restore = (svc) => {
+        try {
+          restoreRolePresets(svc, storePath).then((r) => {
+            if (r.restored.length) console.info('[jarvis] 已恢复岗位预设 ' + r.restored.length + ' 个: ' + r.restored.join(', '))
+            if (r.failed.length) console.warn('[jarvis] 岗位预设恢复失败 ' + r.failed.length + ' 个: ' + r.failed.map((f) => f.id + '(' + f.reason + ')').join(', '))
+          }).catch(() => { /* 恢复失败不阻断 */ })
+        } catch { /* 单个失败忽略 */ }
+      }
+      if (ctx && typeof ctx.inject === 'function') {
+        ctx.inject(['agentPresets'], (child) => {
+          try { child.effect(() => { restore(child.get('agentPresets')); }) } catch { /* 忽略 */ }
+        })
+      } else {
+        restore(ctx && typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined)
+      }
+    } catch { /* 恢复失败不阻断插件加载 */ }
     // 设置面板配置落定（volatile 字段是 { get() } 引用：绑定实时 getter，面板保存即生效；
     // 测试/旧运行时的裸值走同一桥，非法值忽略，与旧语义一致）
     try {
