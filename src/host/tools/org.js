@@ -1011,4 +1011,101 @@ export const ORG_TOOLS = [
     }
   },
 },
+
+  {
+    name: 'jarvis_provision',
+    description: '岗位能力分配器（CEO 用 ponder 决定某岗位需要哪些 DSH 插件能力后调用）：探测当前 profile 已装插件（优先复用），列出公共能力（全员共享，不进岗位专属），并对缺失能力给出市场候选（按 star 排序，来自 dshmarket 市场数据）。注意：员工能力由预设 plugins 列表决定（DSH 子会话 agentPreset 创建时定死），本工具产出"该装什么/该加到哪个预设"的可执行清单，不直接改运行时。',
+    parameters: {
+      type: 'object',
+      properties: {
+        role: { type: 'string', description: '岗位/角色名（如 测试工程师、数据分析）' },
+        needed: { type: 'string', description: '该岗位需要的能力描述（来自 ponder 分析，如"跑单测/静态检查/覆盖率"）；缺省空=只探测现状' },
+        keywords: { type: 'string', description: '候选筛选关键词（逗号分隔，如 test,unit,coverage）；缺省从 needed 自动提取' },
+        projectDir: { type: 'string', description: '项目目录（缺省当前会话工作区）' },
+      },
+      required: ['role'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          role: { type: 'string' },
+          publicCapabilities: { type: 'array', items: { type: 'string' }, description: '公共能力（全员共享，不需岗位专属分配）' },
+          installed: { type: 'array', items: { type: 'string' }, description: '当前已装、且与 needed 相关的插件（优先复用）' },
+          marketCandidates: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, stars: { type: 'number' }, desc: { type: 'string' } } }, description: '市场候选（按 star 降序），needed 有匹配时才有' },
+          plan: { type: 'string', description: 'CEO 可执行清单：该装什么、加到哪个预设、怎么让该岗用上' },
+          verdict: { type: 'string' },
+        },
+        required: ['role', 'verdict'],
+      },
+      render: (r) => `【岗位能力分配 · ${r.role}】\n公共能力：${(r.publicCapabilities || []).join('、') || '—'}\n已装可复用：${(r.installed || []).join('、') || '—'}\n市场候选：${(r.marketCandidates || []).map((c) => c.name + '(★' + c.stars + ')').join('、') || '—'}\n计划：${r.plan || ''}`,
+    },
+    execute: async (args, exec) => {
+      const path = _require('node:path')
+      const fs = _require('node:fs')
+      const role = String(args.role ?? '').trim()
+      const needed = String(args.needed ?? '').trim()
+      // 探测当前 profile（web）的已装插件
+      const prof = '/root/.dsh/profiles/web'
+      let deps = []
+      let installedAll = []
+      try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(prof, 'package.json'), 'utf8'))
+        deps = Object.keys(pkg.dependencies || {})
+        installedAll = deps.filter((d) => { try { return fs.existsSync(path.join(prof, 'node_modules', d, 'package.json')) } catch { return false } })
+      } catch { deps = []; installedAll = [] }
+      const probe = { deps, installed: installedAll }
+      // 公共能力（全员共享，来自 jarvis-org 的公共插件：web/fs/bash 等）——不进岗位专属
+      const publicCapabilities = ['web_search/web_fetch（联网查证）', 'bash/fs（命令与读写）', 'ask_user（问用户）', 'ponder（增强思考，全员共享）']
+      // 关键词提取
+      const kw = (String(args.keywords ?? '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean))
+      if (!kw.length && needed) {
+        const map = [['test|单测|测试|覆盖率|coverage', ['test', 'testing', 'vitest', 'jest', 'playwright', 'cypress', 'coverage', 'spec']],
+          ['review|评审|代码审', ['review', 'lint', 'eslint']],
+          ['data|数据|分析|统计', ['data', 'csv', 'sql', 'analy']],
+          ['image|图|视觉|ocr', ['vision', 'image', 'ocr']],
+          ['doc|文档|pdf|word', ['doc', 'pdf', 'office']]]
+        for (const [re, words] of map) if (new RegExp(re, 'i').test(needed)) kw.push(...words)
+      }
+      const safeKw = kw.length ? kw : [String(role).toLowerCase()]
+      // 已装里与 needed 相关的（优先复用）
+      const installedRelated = probe.installed.filter((d) => safeKw.some((k) => d.toLowerCase().includes(k)))
+      // 市场候选（读 dshmarket 缓存的市场 JSON；先看常见缓存位置）
+      const marketCandidates = (() => {
+        const tryPaths = [
+          '/tmp/market.json',
+          path.join(prof, 'node_modules/dshmarket', '.cache', 'market.json'),
+        ]
+        let txt = ''
+        for (const p of tryPaths) { try { if (fs.existsSync(p)) { txt = fs.readFileSync(p, 'utf8'); break } } catch {} }
+        if (!txt) return []
+        // 容错解析（市场 JSON 可能超大/截断）：块级抓 name/category/description.en/stars
+        const out = []
+        const re = /"name":\s*"([^"]+)"[\s\S]{0,1200}?"category":\s*"([^"]*)"[\s\S]{0,400}?"description":\s*\{\s*"en":\s*"([^"]*)"[\s\S]{0,300}?"stars":\s*(\d+)/g
+        let m
+        while ((m = re.exec(txt)) && out.length < 3000) {
+          const name = m[1].toLowerCase(), desc = m[3].toLowerCase()
+          // name 命中优先（关键词作为独立片段，避免 test 命中 latest）；描述命中次之（关键词需≥4字防噪音）
+          const hitName = safeKw.some((k) => new RegExp('(^|[^a-z0-9])' + k.replace(/[.*+?^${}()|[\]\\]/g, '') + '([^a-z0-9]|$)', 'i').test(name))
+          if (!hitName) continue  // 只认 name 命中（desc 泛化命中会把无关高star插件凑进来，不诚实）
+          out.push({ name: m[1], stars: Number(m[4]) || 0, desc: m[3].slice(0, 100) })
+        }
+        return out.sort((a, b) => b.stars - a.stars).slice(0, 8)
+      })()
+      // 计划
+      const lines = []
+      if (role) lines.push(`岗位「${role}」能力分配：`)
+      if (installedRelated.length) lines.push(`  · 复用已装：${installedRelated.join('、')}（已在本 profile，直接可挂预设）`)
+      if (marketCandidates.length) {
+        lines.push(`  · 建议安装（按 star）：${marketCandidates.slice(0, 3).map((c) => c.name + '(★' + c.stars + ')').join('、')}`)
+        lines.push(`    安装：dsh plugin add ${marketCandidates[0].name}（profile=web），装完重启 dsh web`)
+      } else if (needed) {
+        lines.push(`  · 市场未匹配到「${needed}」相关插件 → 用 dshmarket 面板搜索关键词：${safeKw.join('/')}`)
+      }
+      lines.push(`  · 挂载：员工能力 = 预设 plugins 列表（agentPreset 创建时定死）→ 把这些插件加进该岗位使用的预设（或统一 jarvis-org），再派活`)
+      lines.push(`  · 公共能力（不占岗位专属）：${publicCapabilities.join('；')}`)
+      return { role, publicCapabilities, installed: installedRelated, marketCandidates, plan: lines.join('\n'), verdict: lines.join(' | ') }
+    },
+  },
 ]

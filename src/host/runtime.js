@@ -18,21 +18,51 @@ const _require = createRequire(import.meta.url)
  * source: 'env' | 'external' | 'bundled'
  */
 export function resolvePonderDir(pkgRoot) {
+  // v0.16.0：jarvis **不再自带 ponder**（内嵌副本已删）。思考器只认外部 provider：
+  //   ① PONDER_SKILL_DIR（显式）② ~/.dsh/skills/ponder（外部安装，本部署主路径）。
+  //   将来 ponder 改为插件安装时：设 PONDER_PROVIDER=plugin，这里走插件解析分支（主体代码不动）。
   try {
     const fs = _require('node:fs')
     const path = _require('node:path')
     const os = _require('node:os')
+    const provider = String(process.env.PONDER_PROVIDER || 'skill')
     const candidates = []
     const envDir = String(process.env.PONDER_SKILL_DIR || '').trim()
     if (envDir) candidates.push({ dir: envDir, source: 'env' })
     const dshHome = String(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'))
     candidates.push({ dir: path.join(dshHome, 'skills', 'ponder'), source: 'external' })
-    if (pkgRoot) candidates.push({ dir: path.join(pkgRoot, 'skills', 'ponder'), source: 'bundled' })
+    // ⚠️ 不再 pkgRoot 兜底（v0.16.0 已删包内 ponder 副本）。pkgRoot 参数保留仅为兼容签名。
+    void pkgRoot
     for (const c of candidates) {
-      if (c.dir && fs.existsSync(c.dir)) return { dir: c.dir, source: c.source }
+      if (c.dir && fs.existsSync(c.dir)) return { dir: c.dir, source: c.source, provider }
     }
   } catch { /* 解析失败 */ }
   return null
+}
+
+/**
+ * 代码判定「当前是否处于增强思考节点」（v0.16.0，替代把判定写进提示词）。
+ * 输入：任务单 + 当前阶段；输出：'enhanced'（必须真跑思考器）| 'light'（自检三条即可）。
+ * 判据（全代码，不靠模型自评）：
+ *   · 任务单 meta.route / stakes 显式指定优先（captain 派活时定死，成员不能改）
+ *   · complex / stakes=high → enhanced
+ *   · 评审/复核/判定类任务（subject 含 判定/复核/评估/对撞/终稿/审计）→ enhanced
+ *   · 其余 standard → enhanced（缺省从严：宁可多想，不放过）
+ *   · easy-direct → light
+ */
+export function thinkNodeKind(ticket, stage) {
+  const t = ticket || {}
+  const meta = t.meta || {}
+  const route = String(meta.route || meta.difficulty || '').trim().toLowerCase()
+  const stakes = String(meta.stakes || t.stakes || '').trim().toLowerCase()
+  const subj = String(t.title || t.subject || '')
+  if (route === 'easy-direct' || route === 'easy') return 'light'
+  if (route === 'complex' || stakes === 'high') return 'enhanced'
+  if (route === 'standard') return 'enhanced'
+  // 无显式档位：按任务性质判
+  if (/判定|复核|评估|对撞|终稿|审计|验收|裁决|方案设计|需求|风险|设计/i.test(subj)) return 'enhanced'
+  if (String(stage || '').toLowerCase() === 'design' || String(stage || '').toLowerCase() === 'close') return 'enhanced'
+  return 'enhanced' // 缺省从严
 }
 
 /**

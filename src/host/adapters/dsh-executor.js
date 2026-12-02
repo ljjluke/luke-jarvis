@@ -473,12 +473,18 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
     }
 
     const label = `${labelPrefix}:${ticket.id}:${assignment.role}`
+    // v0.15.30 根治：成员会话默认继承父会话(captain)预设——而 jarvis-captain 是严格顶层预设
+    //   （不挂 delegation/subagent、不挂 tool-bash）→ 成员物理上没有 subagent 工具 → ponder 只能 SOLO
+    //   （实证：成员会话 agentPreset=jarvis-captain、工具清单无 subagent、ponder 走 PONDER_SOLO=1）。
+    // 修：显式指定成员用完整预设 jarvis-org（有 delegation[subagent→can spawn depth2]、tool-fs、bash）。
+    const memberPreset = String(process.env.JARVIS_MEMBER_PRESET || 'jarvis-org')
     const spec = {
       provider,
       label,
       request: {
         prompt: [{ type: 'text', text: brief }],
         ...(parent ? { parent } : {}),
+        ...(memberPreset ? { agentPreset: memberPreset } : {}),
       },
     }
     let started

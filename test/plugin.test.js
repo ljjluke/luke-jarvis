@@ -5145,7 +5145,7 @@ test('UI 契约 v1：/api/jarvis/summary 轻量摘要 + /api/jarvis/capabilities
   const r2 = mk()
   await caps.handler({ url: '/api/jarvis/capabilities?workspace=' + encodeURIComponent(proj), method: 'GET', headers: {} }, r2)
   const b2 = JSON.parse(r2.body)
-  assert.strictEqual(b2.tools.length, 37, '能力清单要列全 37 个工具（35 + 知识库 recall/mind）')
+  assert.strictEqual(b2.tools.length, 38, '能力清单要列全 38 个工具（36 + 知识库 recall/mind）')
   assert.ok(b2.panels.includes('meetings'), '面板 id 固定（UI 契约）')
   assert.ok(b2.plugin.version, '要报插件版本')
 })
@@ -5350,12 +5350,12 @@ test('v2 会话输入接真投递但仍不伪造执行（不能说"我会按流�
 })
 
 // ── 能力台：全部工具接入（清单/校验/执行/闸拒绝/界面覆盖）──────────────
-test('能力台：toolSpecs 覆盖全部 37 个工具，且每个工具都在界面的分组里（无遗漏）', async () => {
+test('能力台：toolSpecs 覆盖全部 38 个工具，且每个工具都在界面的分组里（无遗漏）', async () => {
   const { TOOL_GROUPS, toolSpecs } = await import('../src/host/state/command.js')
   const { TOOLS } = await import('../src/host/tools/index.js')
   const specs = toolSpecs()
   assert.strictEqual(specs.length, TOOLS.length, 'spec 数必须等于真实工具数')
-  assert.strictEqual(TOOLS.length, 37)
+  assert.strictEqual(TOOLS.length, 38)
   const names = new Set(TOOLS.map((t) => t.name))
   const grouped = new Set()
   for (const [g, list] of Object.entries(TOOL_GROUPS)) {
@@ -5467,7 +5467,7 @@ test('能力台：闸拒绝要如实回传（denied=true），不能被界面吞
   assert.ok(out.error.includes('流程闸'))
 })
 
-test('能力台路由：/api/jarvis/tools 返回 35 条；/api/jarvis/command 拒绝缺 tool / 缺工作区', async () => {
+test('能力台路由：/api/jarvis/tools 返回 36 条；/api/jarvis/command 拒绝缺 tool / 缺工作区', async () => {
   const routes = []
   const ctx = {
     get: (k) => (k === 'agents' ? { list: () => [] } : undefined),
@@ -5483,7 +5483,7 @@ test('能力台路由：/api/jarvis/tools 返回 35 条；/api/jarvis/command �
   await toolsRoute.handler({ url: '/api/jarvis/tools', method: 'GET', headers: {} }, r1)
   const b1 = JSON.parse(r1.body)
   assert.strictEqual(b1.ok, true)
-  assert.strictEqual(b1.tools.length, 37, `能力台必须暴露 37 个工具，实际 ${b1.tools.length}`)
+  assert.strictEqual(b1.tools.length, 38, `能力台必须暴露 38 个工具，实际 ${b1.tools.length}`)
 
   const cmdRoute = routes.find((r) => r.path === '/api/jarvis/command')
   assert.ok(cmdRoute, '应注册 /api/jarvis/command')
@@ -5943,14 +5943,12 @@ test('resolvePonderDir/ponderContractOk：外部 ponder 契约校验（stages≥
     }
   } finally { fs2.rmSync(home, { recursive: true, force: true }) }
 })
-test('apply 不再无条件覆盖外部 ponder：源码断言（已存在只校验不 copy）', () => {
+test('v0.16.0 ponder 不再内嵌：包内无 skills/ponder，apply 不再 bootstrap 包内副本', () => {
+  // 1) 包内不再携带 ponder（已 git rm）
+  const pkgPonder = new URL('../skills/ponder', import.meta.url)
+  assert.equal(fs.existsSync(pkgPonder), false, 'jarvis 包内不应再有 skills/ponder（已改为外部依赖）')
+  // 2) apply 源码：不再从 ponderSrc 同步（无 syncDir(ponderSrc...)），只在缺外部 ponder 时 warn
   const src = fs.readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
-  // 解耦口径：ponderExists 分支——存在则只校验，不同步
-  assert.ok(/ponderExists/.test(src), 'apply 应有 ponderExists 判断（区分已存在/不存在）')
-  assert.ok(/契约不匹配|契约/.test(src), 'apply 应对已存在 ponder 做契约校验')
-  // 不能在「已存在」分支里调 syncDir（否则又变覆盖）
-  const syncIdx = src.indexOf('syncDir(ponderSrc, ponderDest')
-  const existsIdx = src.indexOf('if (!ponderExists)')
-  assert.ok(existsIdx >= 0, '应有 if (!ponderExists) 才 bootstrap 的分支')
-  assert.ok(syncIdx > existsIdx, 'syncDir 只应在 !ponderExists（bootstrap）分支里，不在已存在分支')
+  assert.ok(!/syncDir\(ponderSrc, ponderDest/.test(src), 'apply 不应再从包内 bootstrap ponder')
+  assert.ok(/未检测到外部思考器|~\/.dsh\/skills\/ponder/.test(src), 'apply 应提示外部 ponder 缺失（而非静默）')
 })

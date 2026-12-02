@@ -6,6 +6,40 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.0] - 2026-12-02
+
+### ponder 去内嵌 + 增强思考节点代码判定 + 岗位能力分配（用户定调：删内嵌、按需插件、思考器外置）
+
+用户三条要求：① jarvis 里删掉内嵌 ponder 代码，只留"应用思考器"；② 调整"员工是否处于增强思考节点"的判断（代码判，非提示词）；③ 员工上岗前由 CEO 用 ponder 为岗位分配 DSH 插件能力（优先已装，缺则市场高星）；公共能力（联网查证等）全员共享。
+
+**① 删内嵌 ponder（不再随包自带）**
+- `git rm skills/ponder`（732K，10 阶段 + 脚本）。jarvis 包内 `skills/` 只剩 `jarvis.md`。
+- 运行副本（pnpm `.pnpm/.../luke-jarvis/skills/ponder`）同步删除；`~/.dsh/skills/ponder` 保持为外部安装（不受影响）。
+- `apply()` 不再从包内 bootstrap ponder：外部缺失只 warn（不再静默拷包内旧版）。
+- `setup`/`doctor`：ponder 从"随包落位"改为"检查外部依赖"；doctor 缺外部 ponder 给 WARN + 安装指引（不再 fail 让你跑 setup）。
+
+**② 思考器 = 外部 provider（预留插件化入口）**
+- `resolvePonderDir`：只认 ① `PONDER_SKILL_DIR` ② `~/.dsh/skills/ponder`（**不再 pkgRoot 兜底**）。
+- `PONDER_PROVIDER` 环境变量预留：将来 ponder 做成插件时切 provider，主体代码不动。
+- 诚实边界：DSH 无 ponder 插件（市场 14283 个里 name 含 ponder=0），当前只能是 skill；用户后期会适配为插件。
+
+**③ 增强思考节点判定统一到代码**
+- 新增 `runtime.thinkNodeKind(ticket, stage)`：代码判定 `'enhanced'|'light'`——显式 route/stakes 优先（complex/high→enhanced）；
+  评审/复核/评估/对撞/终稿/审计/设计/收口类→enhanced；easy-direct→light；缺省从严（enhanced）。
+- `ponderTierOf` 改为**委托** `thinkNodeKind`（唯一判定源），report 交活闸 / executor brief / close 闸全部走同一判定，不再各处各写。
+
+**④ 岗位能力分配（jarvis_provision，新工具）**
+- CEO 用 ponder 分析岗位需要的能力 → 调 `jarvis_provision(role, needed)`：
+  · 列出公共能力（web_search/fs/bash/ask_user/ponder，全员共享，不占岗位专属）；
+  · 探测 profile 已装插件（优先复用）；
+  · 缺则给出市场候选（**只认 name 命中的高置信插件**，按 star 排——desc 泛化匹配会把无关高星凑进来，不诚实，已剔除）；
+  · 产出"该装什么 / 加到哪个预设"的可执行清单。
+- 架构约束（如实标注）：员工能力 = 预设 plugins 列表（DSH 子会话 agentPreset 创建时定死），工具产出**清单**，不直接热改运行时；真正挂载需写入岗位预设或统一 jarvis-org。
+- 实证：市场里 name 含 test/vitest/jest 的插件 = **0 个** → 测试岗候选如实返回"无匹配，去市场搜/自建"，不硬凑。
+
+验证：包内无 skills/ponder；resolvePonderDir 只解析外部；thinkNodeKind 判定 easy/standard/complex 正确；provision 已装优先+公共能力+诚实候选；全量 687/687；doctor 显示 ponder 为外部依赖。
+
+**过程失误（如实记）**：provision 首次插入 org.js 时因 Windows CRLF（\r）污染导致语法错、且运行副本是 pnpm 实体拷贝（links=1 不同 inode）没随仓库更新 → 一度测试大面积红；已用 `git checkout` 回滚 + 去 CR 重插 + `relink-profiles.sh` 重链修复。
 ## [0.15.29] - 2026-12-02
 
 ### ponder 从「提示词保证」改为「代码闸保证」（用户定调：不要提示词编排，要代码依据）

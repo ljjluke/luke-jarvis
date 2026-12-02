@@ -610,11 +610,12 @@ export function apply(ctx, config) {
       //     （尊重外部安装/升级；覆盖会让用户升级的 ponder 被 jarvis 包内旧版顶掉）。
       //   · 外部不存在 → 从包内 bootstrap 一次（仅首次安装兜底，拷贝后即视为"外部"）。
       //   · 契约不匹配 → 记警告（不阻断插件加载；ponder_check/think 会据此明确报错）。
-      const ponderSrc = pathx.join(pkgRoot, 'skills', 'ponder')
+      // v0.16.0：jarvis 不再自带 ponder 副本（内嵌已删）。思考器 = 外部 provider（~/.dsh/skills/ponder）。
+      //   不再从包内 bootstrap——外部没装就明确提示，由用户/CEO 安装（将来可换成插件 provider）。
       const ponderDest = pathx.join(dshHome, 'skills', 'ponder')
       const ponderExists = fsx.existsSync(ponderDest)
       if (!ponderExists) {
-        if (fsx.existsSync(ponderSrc)) { syncDir(ponderSrc, ponderDest, ''); console.log('[jarvis] ponder 未安装 → 已从包内 bootstrap 到 ' + ponderDest) }
+        console.warn('[jarvis] 未检测到外部思考器 (~/.dsh/skills/ponder) —— 增强思考节点将无法真跑 ponder；请安装 ponder skill 或设 PONDER_SKILL_DIR')
       } else {
         // 已存在：只做契约自检，不覆盖
         try {

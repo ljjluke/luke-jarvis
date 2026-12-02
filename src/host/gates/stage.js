@@ -349,6 +349,7 @@ export const PROJECTDIR_TOOLS = new Set([
   'jarvis_dispatch_task', 'jarvis_member_brief', 'jarvis_ponder_check',
   'jarvis_taskgraph', // 批次1b（D1 覆盖补全）：taskgraph 现在声明 projectDir 且产物写在该目录 → 判据跟它走
   'jarvis_perf', // v0.15.23：perf 落盘改为绝对路径（projectDir），进白名单防口径分裂
+  'jarvis_provision', // v0.16.0：岗位能力分配器声明了 projectDir
 ])
 /** 绝对路径且是已存在目录才认（相对路径/不存在目录会让判据落到别处或凭空判阶段）。 */
 function _absExistingDir(p) {

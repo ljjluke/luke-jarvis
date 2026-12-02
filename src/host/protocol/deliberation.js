@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module'
+const _require = createRequire(import.meta.url)
+
 // 开工推演协议（D-deliberation）——用户定调：每个员工做事前都要像人脑一样先推演，
 // 想多方案、最后找出最好方案，再动手。
 //
@@ -124,17 +127,21 @@ export const EXTERNAL_RESEARCH = [
 
 /** 从任务单推断档位。缺省 standard（宁可多跑一次深度思考，也不要"应该思考时没思考"）。
  *  兼容存量单：没有 route/stakes 字段时按 standard 处理，不因缺字段卡死。 */
-export function ponderTierOf(ticket) {
-  const t = ticket || {}
-  const meta = t.meta || {}
-  const route = String(meta.route || meta.difficulty || '').trim().toLowerCase()
-  if (route === PONDER_TIER.EASY || route === 'easy') return PONDER_TIER.EASY
-  if (route === PONDER_TIER.COMPLEX || route === 'complex') return PONDER_TIER.COMPLEX
-  if (route === PONDER_TIER.STANDARD || route === 'standard') return PONDER_TIER.STANDARD
-  const stakes = String(meta.stakes || t.stakes || '').trim().toLowerCase()
-  if (stakes === 'high') return PONDER_TIER.COMPLEX
-  if (stakes === 'low') return PONDER_TIER.STANDARD   // 低赌注也跑标准档：阶段可精简但不可少
-  return PONDER_TIER.STANDARD
+export function ponderTierOf(ticket, stage) {
+  // v0.16.0：判定统一委托 runtime.thinkNodeKind（唯一代码判定源）。
+  //   enhanced → complex(高赌注)/standard；light → easy-direct。
+  try {
+    const kind = _require('../runtime.js').thinkNodeKind(ticket, stage)
+    if (kind === 'light') return PONDER_TIER.EASY
+    const t = ticket || {}
+    const meta = t.meta || {}
+    const route = String(meta.route || meta.difficulty || '').trim().toLowerCase()
+    const stakes = String(meta.stakes || t.stakes || '').trim().toLowerCase()
+    if (route === PONDER_TIER.COMPLEX || route === 'complex' || stakes === 'high') return PONDER_TIER.COMPLEX
+    return PONDER_TIER.STANDARD
+  } catch {
+    return PONDER_TIER.STANDARD
+  }
 }
 
 /** 该档位是否要求真跑 ponder（免跑档返回 false → 收口闸凭此豁免）。 */

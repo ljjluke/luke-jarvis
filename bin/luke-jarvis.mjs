@@ -115,7 +115,7 @@ function setup() {
   step('1) 技能落位（~/.dsh/skills）')
   const skills = [
     { src: path.join(PKG_ROOT, 'skills/jarvis.md'), dest: path.join(DSH_HOME, 'skills/jarvis/SKILL.md'), label: 'jarvis' },
-    { src: path.join(PKG_ROOT, 'skills/ponder'), dest: path.join(DSH_HOME, 'skills/ponder'), label: 'ponder（十阶段）' },
+    // v0.16.0：ponder 不再随包拷贝（jarvis 不内嵌思考器，改依赖外部 ~/.dsh/skills/ponder）
   ]
   for (const s of skills) {
     if (fs.existsSync(s.dest) && !has('force') && !DRY) {
@@ -227,7 +227,7 @@ async function doctor() {
   step('技能')
   const jarvisSkill = path.join(DSH_HOME, 'skills/jarvis/SKILL.md')
   fs.existsSync(jarvisSkill) ? ok('skills/jarvis/SKILL.md') : fail('skills/jarvis/SKILL.md 不存在 —— 运行 npx luke-jarvis setup')
-  const ponderDir = path.join(DSH_HOME, 'skills/ponder')
+  const ponderDir = String(process.env.PONDER_SKILL_DIR || '').trim() || path.join(DSH_HOME, 'skills/ponder')
   if (fs.existsSync(ponderDir)) {
     let stages = 0
     try { stages = fs.readdirSync(path.join(ponderDir, 'stages')).filter((f) => f.endsWith('.json')).length } catch { /* missing */ }
@@ -235,7 +235,7 @@ async function doctor() {
     fs.existsSync(path.join(ponderDir, 'scripts/step-guard.cjs'))
       ? ok('ponder scripts/step-guard.cjs')
       : fail('ponder scripts/step-guard.cjs 缺失（成员交活闸会卡死）')
-  } else fail('skills/ponder 不存在 —— 运行 npx luke-jarvis setup')
+  } else warn('外部思考器 ponder 未安装（' + ponderDir + '）——增强思考节点将无法真跑；请安装 ponder skill 或设 PONDER_SKILL_DIR（jarvis 不再随包自带）')
 
   step('预设')
   const installedPatch = path.join(PROFILES_DIR, 'web', 'node_modules/luke-jarvis/cordis.patch.yml')
@@ -381,7 +381,7 @@ function status() {
   say(`luke-jarvis ${VERSION}`)
   say(`package: ${PKG_ROOT}`)
   say(`DSH_HOME: ${DSH_HOME}`)
-  const skills = ['skills/jarvis/SKILL.md', 'skills/ponder']
+  const skills = ['skills/jarvis/SKILL.md']  // v0.16.0: ponder 不再随包
     .map((p) => `${p}=${fs.existsSync(path.join(DSH_HOME, p)) ? 'ok' : 'missing'}`)
   say(`skills: ${skills.join(' ')}`)
   const pc = bundleDeclaresPresets(path.join(PKG_ROOT, 'cordis.patch.yml'))
