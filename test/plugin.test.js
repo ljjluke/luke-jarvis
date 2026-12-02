@@ -6170,3 +6170,56 @@ test('jarvis_member_brief：输出岗位能力段（无岗位预设也说明公�
     fs.rmSync(home, { recursive: true, force: true })
   }
 })
+
+// ── v0.16.5：缺文件自动补（记忆闸）/ 派活不依赖 agent-teams team.json ──
+test('记忆闸：project.md 缺失时自动创建续接五件套骨架并放行；已有内容不覆盖；陈旧仍要求更新', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const { checkMemoryFresh } = await import('../src/host/gates/store.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memgate-'))
+  fs.mkdirSync(path.join(dir, '.jarvis/docs'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.jarvis/docs/需求规格-x.md'), '内容 验收')
+  // ① 缺失 → 自动建 + 放行
+  assert.equal(checkMemoryFresh(dir, { force: true }), undefined, '缺 project.md 必须自动创建后放行（不许拦死）')
+  const proj = path.join(dir, '.jarvis/project.md')
+  assert.ok(fs.existsSync(proj), '自动创建 project.md')
+  const txt = fs.readFileSync(proj, 'utf8')
+  for (const k of ['当前进度', '下一步', '未决项', '团队清单', '关键决策与依据']) assert.ok(txt.includes(k), '骨架须含五件套：' + k)
+  // ② 已有内容 → 不覆盖
+  fs.writeFileSync(proj, '# 真实内容\n当前进度：已完成A\n', 'utf8')
+  assert.equal(checkMemoryFresh(dir, { force: true }), undefined, '新鲜内容应放行')
+  assert.ok(fs.readFileSync(proj, 'utf8').includes('真实内容'), '已有内容不得被自动创建覆盖')
+  // ③ 陈旧 → 仍提醒更新
+  const old = Date.now() - 8 * 3600 * 1000
+  fs.utimesSync(proj, new Date(old), new Date(old))
+  const r = checkMemoryFresh(dir, { force: true })
+  assert.ok(r && /未更新/.test(r), '陈旧记忆仍须提醒（防 12 天没落盘）')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+test('阶段闸：有 jarvis tickets 无 team.json 也能过 build（jarvis 派活不依赖 agent-teams）', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const { computeStage } = await import('../src/host/gates/stage.js')
+  const { recordGate } = await import('../src/host/gates/store.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stage-tickets-'))
+  fs.mkdirSync(path.join(dir, '.jarvis/docs'), { recursive: true })
+  fs.mkdirSync(path.join(dir, '.jarvis/cards'), { recursive: true })
+  fs.mkdirSync(path.join(dir, '.jarvis/tickets'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.jarvis/project.md'), '# p')
+  fs.writeFileSync(path.join(dir, '.jarvis/docs/需求规格-x.md'), '# 需求'.repeat(160) + '\n验收：x')
+  fs.writeFileSync(path.join(dir, '.jarvis/docs/任务编排-x.md'), '# 编排')
+  fs.writeFileSync(path.join(dir, '.jarvis/docs/方案设计-x.md'), '# 方案')
+  for (const c of ['a', 'b']) fs.writeFileSync(path.join(dir, '.jarvis/cards', c + '.md'), 'x')
+  for (const step of ['clarify', 'decompose', 'design', 'build']) recordGate(dir, step, true)
+  // 无 .agent-teams，但有 jarvis ticket
+  fs.writeFileSync(path.join(dir, '.jarvis/tickets/ticket-1.json'), JSON.stringify({ id: 'ticket-1', title: 'T', stage: 'build' }))
+  const st = computeStage(dir)
+  assert.strictEqual(st.artifacts.teams, 0, '前提：无 agent-teams 团队')
+  assert.ok(st.artifacts.jarvisTickets >= 1, '应识别 jarvis tickets')
+  assert.ok(st.done.includes('build'), '有 tickets 应能过 build（不再被 team.json 死锁）：' + JSON.stringify({ done: st.done, missing: st.missing }))
+  assert.strictEqual(st.stage, 'execute', 'build 过后应进 execute')
+  assert.ok(st.missing.some((m) => /未完成任务/.test(m)), '未完成 ticket 应计入缺口：' + st.missing.join('；'))
+  fs.rmSync(dir, { recursive: true, force: true })
+})

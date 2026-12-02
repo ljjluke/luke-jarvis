@@ -157,6 +157,22 @@ export function computeStage(cwd, opts = {}) {
   // D5-v2：归属标记优先（见上方 readActiveTeamMarker 注释）；无标记才回退 72h 启发式。
   // T13 ①：归属判定只走 resolveOwnedTeams（单一实现）；marker 过期/缺失时它内部回退 72h。
   const ownedInfo = resolveOwnedTeams(base, sessionIdOpt)
+  // v0.16.5：jarvis 模式下任务真实状态在 .jarvis/tickets/*.json（不是 .agent-teams/team.json）。
+  //   统计 tickets：总单数 / 未完成单数（status 缺失也算未完成，防"开单即完成"的假象）。
+  let jarvisTickets = 0
+  let openJarvisTickets = 0
+  try {
+    const tdir = path.join(base, '.jarvis/tickets')
+    for (const f of fs.readdirSync(tdir)) {
+      if (!/^ticket-.*\.json$/i.test(f)) continue
+      jarvisTickets += 1
+      try {
+        const t = JSON.parse(fs.readFileSync(path.join(tdir, f), 'utf8'))
+        const s2 = String((t && t.status) || '').toLowerCase()
+        if (!['completed', 'cancelled', 'closed', 'done'].includes(s2)) openJarvisTickets += 1
+      } catch { openJarvisTickets += 1 }
+    }
+  } catch { /* 无 tickets 目录 */ }
   const marker = ownedInfo.marker
   const activeSet = new Set(ownedInfo.teams)
   try {
@@ -187,13 +203,13 @@ export function computeStage(cwd, opts = {}) {
     { id: 'clarify', ok: reqDoc && gateOk('clarify'), missing: [...(reqDoc ? [] : ['.jarvis/docs/需求规格-*.md（≥300字且含验收）']), ...(gateOk('clarify') ? [] : ['jarvis_flowguard(step="clarify")'])], next: '打磨需求 → 产出需求规格 → jarvis_flowguard(step="clarify")' },
     { id: 'decompose', ok: taskmap && gateOk('decompose'), missing: [...(taskmap ? [] : ['.jarvis/docs/任务编排-*.md（先跑 jarvis_taskgraph）']), ...(gateOk('decompose') ? [] : ['jarvis_flowguard(step="decompose")'])], next: 'jarvis_taskgraph 出任务编排 → jarvis_flowguard(step="decompose")' },
     { id: 'design', ok: designDoc && gateOk('design'), missing: [...(designDoc ? [] : ['.jarvis/docs/方案设计-*.md']), ...(gateOk('design') ? [] : ['jarvis_flowguard(step="design")'])], next: '产出方案设计（每条需求→实现落点）→ jarvis_flowguard(step="design")' },
-    { id: 'build', ok: cards >= 2 && teams > 0 && gateOk('build'), missing: [...(cards >= 2 ? [] : [`.jarvis/cards/ 角色卡（当前 ${cards} 张，需≥2：带队卡+岗位卡）`]), ...(teams > 0 ? [] : ['建队（jarvis_company 员工落盘）']), ...(gateOk('build') ? [] : ['jarvis_flowguard(step="build")'])], next: 'jarvis_distill 蒸馏角色卡 → jarvis_company 员工落盘 → jarvis_flowguard(step="build")' },
-    { id: 'execute', ok: openTasks === 0 && teams > 0, missing: [...(openTasks === 0 ? [] : [`未完成任务 ${openTasks} 个`])], next: 'jarvis_dispatch_task 派活（自动带卡+须知，开单即派原生 subagents 执行）→ 盯控(jarvis_ticket list/get) → 交付物/证据验收' },
+    { id: 'build', ok: cards >= 2 && gateOk('build') && (teams > 0 || jarvisTickets > 0), missing: [...(cards >= 2 ? [] : [`.jarvis/cards/ 角色卡（当前 ${cards} 张，需≥2：带队卡+岗位卡）`]), ...(gateOk('build') ? [] : ['jarvis_flowguard(step="build")']), ...((teams > 0 || jarvisTickets > 0) ? [] : ['派活记录（jarvis_dispatch_task 开单后即有 .jarvis/tickets/*.json；不再强制 agent-teams 团队文件）'])], next: '角色卡齐备 → jarvis_flowguard(step="build") 通过 → jarvis_dispatch_task 派活（开单即派原生 subagents）' },
+    { id: 'execute', ok: (openTasks === 0 && teams > 0) || (openJarvisTickets === 0 && jarvisTickets > 0 && gateOk('build')), missing: [...(openTasks + openJarvisTickets > 0 ? [`未完成任务 ${openTasks + openJarvisTickets} 个`] : []), ...((teams > 0 || jarvisTickets > 0) ? [] : ['还没有派活记录——先 jarvis_dispatch_task 开单'])], next: 'jarvis_dispatch_task 派活 → 盯控(jarvis_ticket list/get) → 交付物/证据验收' },
     // R1/②：close.ok 不再恒 false——由「收口闸」真实判定（gateOk('close')），过了才算收口完成。
     // 否则过了 flowguard(step="close") 阶段也永远停在 6/6「收口未完成」，`done` 永不包含 close（T3 报告 §三 边界 5）。
     // 纵深防御：再加 openTasks===0（闸是「历史上跑过一次」，任务可能被重新打开；闸过期不能授予「完成」）。
     // 诚实边界：close.ok 只表示「闸已过 + 当前无未完成任务」，不等于收口质量——质量由 flowguard(step="close") 的 9 条检查决定。
-    { id: 'close', ok: gateOk('close') && openTasks === 0, missing: [...(gateOk('close') ? [] : ['jarvis_flowguard(step="close")（三产物闭环+覆盖矩阵+黑板归拢）']), ...(openTasks === 0 ? [] : [`未完成任务 ${openTasks} 个（收口闸过期或被重开任务，需重跑 flowguard(step="close")）`])], next: 'jarvis_coverage(persist) → jarvis_essence → jarvis_flowguard(step="close") → jarvis_snapshot' },
+    { id: 'close', ok: gateOk('close') && openTasks === 0 && openJarvisTickets === 0, missing: [...(gateOk('close') ? [] : ['jarvis_flowguard(step="close")（三产物闭环+覆盖矩阵+黑板归拢）']), ...(openTasks === 0 ? [] : [`未完成任务 ${openTasks} 个（收口闸过期或被重开任务，需重跑 flowguard(step="close")）`])], next: 'jarvis_coverage(persist) → jarvis_essence → jarvis_flowguard(step="close") → jarvis_snapshot' },
   ]
   const firstOpen = states.findIndex((x) => !x.ok)
   const allOk = firstOpen === -1
@@ -211,6 +227,7 @@ export function computeStage(cwd, opts = {}) {
     done,
     artifacts: {
       reqDoc, taskmap, designDoc, cards, teams, openTasks, verify,
+      jarvisTickets, openJarvisTickets,
       // D5-v2 观测：归属判据来源（marker=有归属标记 / mtime-fallback=回退 72h / none=无团队目录）
       activeTeamSource: ownedInfo.source,
       activeTeams: ownedInfo.teams,

@@ -6,6 +6,38 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.5] - 2026-12-02
+### 根治两个"缺文件就拦死"的死锁：记忆闸自动补骨架、build 闸不再要求 agent-teams team.json
+
+用户定调（原话）：「这种问题需要自己判断没有文件就创建啊，不要报错了」——实测 CEO 连续 3 次
+`jarvis_dispatch_task` 被 `【jarvis 记忆闸】没有 .jarvis/project.md` 打回、反复重试无法推进。
+
+**缺陷 A：记忆闸把"可自动补的状态"当成"必须人工补的前置"**
+
+- `.jarvis/project.md` 不存在时 `checkMemoryFresh` 直接返回错误，拦死 `jarvis_dispatch_task` /
+  `agent_teams_create`。而建一个 project.md 骨架是**完全可自动完成**的动作。
+- 修：`store.js` 新增 `_ensureProjectMemory`——文件不存在时自动写「续接五件套」骨架
+  （当前进度/下一步/未决项/团队清单/关键决策与依据）后放行；**只新建、绝不覆盖**已有内容；
+  「陈旧 >6h」分支仍保留（那是真风险，scan 教训 12 天没落盘，自动覆盖会抹掉已有内容）。
+  自动创建失败（目录不可写）才拦，且提示真实原因。
+
+**缺陷 B：build 闸要求 `.agent-teams/<team>/team.json`，但 jarvis 派活根本不依赖它**
+
+- 实证：`dsh-executor.js` 头注释「替代 @nanmicoder/dsh-agent-teams 的派单运行时」，
+  `jarvis_dispatch_task → jarvis_ticket(open) → 原生 subagents`，全程不读 team.json；
+  任务真实状态在 `.jarvis/tickets/*.json`。
+- 后果：build.ok 恒要求 teams>0，而建队不是派活前提 → 工作区永远停在「阶段 4/6 build」。
+  且缺口文案错写成「建队（jarvis_company 员工落盘）」（员工早已落盘），把 CEO 引向错误的
+  `jarvis_company`，怎么调都建不出队。
+- 修：`stage.js` 统计 `jarvisTickets` / `openJarvisTickets`；
+  build.ok = 角色卡≥2 && build 闸 stamped && (teams>0 || jarvisTickets>0)；
+  execute.ok / close.ok 也纳入 jarvis tickets；artifacts 暴露两项计数。
+  build 缺口文案更正为「派活记录（jarvis_dispatch_task 开单后即有 .jarvis/tickets/*.json）」。
+  用 agent-teams 的用户行为不变（两条路并行）。
+
+验证：700/700 测试通过（+2 条：记忆闸三场景、jarvis tickets 过 build）；
+真实工作区 /opt/work/other 从「4/6 build 卡死」推进到「5/6 execute，缺口=未完成任务 4 个」。
+
 ## [0.16.4] - 2026-12-02
 ### 岗位预设真正可用化：持久化、防选中坏预设、成员须知可见岗位能力
 

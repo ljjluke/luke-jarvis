@@ -26,15 +26,63 @@ export function _memoryState(cwd) {
     return { exists: false, ageMs: Number.MAX_SAFE_INTEGER, updatedAt: '' }
   }
 }
-/** 关键动作前要求记忆新鲜（project.md/board.json 在 6 小时内更新过） */
+/** project.md 缺失时自动创建骨架（不覆盖已有内容）。
+ *  用户定调（2026-12-02）：「这种问题需要自己判断没有文件就创建啊，不要报错了」——
+ *  缺记忆文件是**可自动补的**状态，不该拦死关键动作让模型反复重试（实测 CEO 3 次
+ *  dispatch 全被记忆闸打回 → 死循环）。
+ *  只写「不存在」时；已存在（哪怕陈旧）一律不动，交给下面的陈旧分支要求模型更新（
+ *  陈旧是真实风险：scan 教训 12 天没落盘，自动覆盖会抹掉模型/用户已有内容）。
+ *  @returns { created: boolean, path: string } */
+function _ensureProjectMemory(cwd) {
+  try {
+    const fs = _require('node:fs')
+    const path = _require('node:path')
+    const dest = path.join(String(cwd), '.jarvis', 'project.md')
+    if (fs.existsSync(dest)) return { created: false, path: dest }
+    const now = new Date().toISOString()
+    const skeleton = [
+      '# 项目记忆 · ' + (path.basename(String(cwd)) || 'project'),
+      '',
+      '> 自动创建于 ' + now + '（jarvis 记忆闸：缺文件自动补骨架，避免拦死流程）。',
+      '> 下面是「续接五件套」模板——请随进度把每一节填成真实内容（换会话/上下文压缩后靠它续接）。',
+      '',
+      '## 1. 当前进度',
+      '（做到了哪一步：已过哪些闸、已完成哪些交付物；空缺处补真实状态）',
+      '',
+      '## 2. 下一步',
+      '（紧接着要做的动作，一条一条写可执行的动作）',
+      '',
+      '## 3. 未决项',
+      '（还没定 / 待用户或内部裁决的问题清单；没有就写「无」）',
+      '',
+      '## 4. 团队清单',
+      '（角色 → 职责 → 当前状态；未建队就写「未建队」）',
+      '',
+      '## 5. 关键决策与依据',
+      '（做过哪些决定、为什么这么定、被否掉的方案与原因）',
+      '',
+    ].join('\n')
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    fs.writeFileSync(dest, skeleton, 'utf8')
+    return { created: true, path: dest }
+  } catch { return { created: false, path: '' } }
+}
+/** 关键动作前要求记忆新鲜（project.md/board.json 在 6 小时内更新过）。
+ *  缺失 → 自动创建骨架后放行（不再拦死）；陈旧 → 仍要求更新（防丢工作）。 */
 export function checkMemoryFresh(cwd, opts = {}) {
   const st = _flowState(String(cwd))
   if (!st.jarvis) return undefined // 非 jarvis 工作区不拦
-  const m = _memoryState(String(cwd))
+  let m = _memoryState(String(cwd))
   if (!m.exists) {
-    return opts.force
-      ? '【jarvis 记忆闸】本工作区没有 .jarvis/project.md —— 先 jarvis_store(save, itemType="project") 建立项目记忆（续接五件套：当前进度/下一步/未决项/团队清单/关键决策与依据），再继续。'
-      : undefined
+    // 缺文件 = 可自动补的状态：建骨架（仅新建，绝不覆盖），然后重新取新鲜度。
+    _ensureProjectMemory(cwd)
+    m = _memoryState(String(cwd))
+    if (!m.exists) {
+      // 自动创建也失败（目录不可写等）→ 此时才拦，并说明真实原因（不是"你忘了建"）。
+      return '【jarvis 记忆闸】无法自动创建 .jarvis/project.md（工作区目录不可写？）——请检查 ' + String(cwd) + ' 的写权限，或先手动建 .jarvis/ 目录。'
+    }
+    // 建好了：新鲜度为「刚刚」，放行。
+    return undefined
   }
   if (m.ageMs > MEMORY_MAX_AGE_MS) {
     const hours = Math.round(m.ageMs / 3600000)
