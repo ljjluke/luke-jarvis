@@ -618,6 +618,20 @@ export function apply(ctx, config) {
       //   jarvis 只校验契约、不改写（尊重外部安装/升级）。
       try {
         const ponderResolved = resolvePonderDir(pkgRoot)
+        // 根层挂载自检：成员会话拿到 ponder_* 的前提是 profile 的 cordis.patch.yml 里有
+        // `- id: ponder-core / name: ponder-skill`（根层 insert 会作用于所有预设会话，
+        // 与 jarvis_* 同理）。包已装但根层没挂 = 插件在但不注册工具 → 成员只能走 bash 降级。
+        try {
+          const patchPath = pathx.join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
+          if (ponderResolved && ponderResolved.provider === 'plugin') {
+            const patchText = fsx.existsSync(patchPath) ? fsx.readFileSync(patchPath, 'utf8') : ''
+            const rootMounted = /-\s*id:\s*ponder-core\b/.test(patchText) && /name:\s*['"]?ponder-skill/.test(patchText)
+            if (!rootMounted) {
+              console.warn('[jarvis] ponder-skill 已安装但 profile patch 根层未挂载（缺 - id: ponder-core）——'
+                + '成员会话将看不到 ponder_* 工具；请在 ' + patchPath + ' 的根层加：- insert: [{ id: ponder-core, name: ponder-skill }]')
+            }
+          }
+        } catch { /* 自检失败不阻断 */ }
         if (!ponderResolved) {
           console.warn('[jarvis] 未检测到可用思考器（既无 ponder-skill 插件，也无 ~/.dsh/skills/ponder）——增强思考节点将无法真跑 ponder；请安装 ponder 插件或 ponder skill')
         } else {

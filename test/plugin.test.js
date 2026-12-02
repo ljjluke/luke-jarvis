@@ -6069,3 +6069,25 @@ test('jarvis_ponder_check：插件 run 目录用 completed 顺序核验；旧格
   fs.rmSync(dshHome, { recursive: true, force: true })
   fs.rmSync(oldDir, { recursive: true, force: true })
 })
+
+// ── v0.16.3：根层挂载契约（成员可见 ponder_* 的机制，不靠预设内重复挂载）──
+test('根层契约：岗位预设清单不得重复挂 ponder-skill（section 名全局唯一，重复会冲突）；provider 解析能识别插件形态', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  // ① 岗位预设基础清单里不能含 ponder-skill —— 它由根层挂载、全预设继承
+  const roleSrc = fs.readFileSync(new URL('../src/host/presets-role.js', import.meta.url), 'utf8')
+  const baseBlock = (roleSrc.match(/const BASE_PLUGIN_NAMES = \[(.*?)\]/s) || [])[1] || ''
+  assert.ok(baseBlock.length > 0, '应能解析 BASE_PLUGIN_NAMES')
+  assert.ok(!/ponder-skill/.test(baseBlock), 'ponder-skill 不得进岗位预设基础清单（重复挂载会和根层 ponder:protocol section 冲突）')
+  // ② plugin.js 必须带根层挂载自检（包已装但没挂 = 成员看不到工具，要明确告警）
+  const pluginSrc = fs.readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
+  assert.ok(/ponder-core/.test(pluginSrc), 'apply() 必须自检根层 ponder-core 挂载')
+  // ③ runtime 的插件探测：若本机装了 ponder-skill，provider 必须是 plugin 且契约通过
+  const rt = await import('../src/host/runtime.js')
+  const dir = rt.resolvePonderPluginDir ? rt.resolvePonderPluginDir(process.env.DSH_HOME || path.join((await import('node:os')).homedir(), '.dsh')) : null
+  if (dir) {
+    const c = rt.ponderContractOk(dir)
+    assert.equal(c.provider, 'plugin', '插件目录契约自检的 provider 必须是 plugin')
+    assert.ok(c.ok, '插件形态契约必须通过：' + c.reason)
+  }
+})
