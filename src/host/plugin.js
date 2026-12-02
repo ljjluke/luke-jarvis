@@ -622,13 +622,28 @@ export function apply(ctx, config) {
         // `- id: ponder-core / name: ponder-skill`（根层 insert 会作用于所有预设会话，
         // 与 jarvis_* 同理）。包已装但根层没挂 = 插件在但不注册工具 → 成员只能走 bash 降级。
         try {
-          const patchPath = pathx.join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
           if (ponderResolved && ponderResolved.provider === 'plugin') {
-            const patchText = fsx.existsSync(patchPath) ? fsx.readFileSync(patchPath, 'utf8') : ''
-            const rootMounted = /-\s*id:\s*ponder-core\b/.test(patchText) && /name:\s*['"]?ponder-skill/.test(patchText)
-            if (!rootMounted) {
-              console.warn('[jarvis] ponder-skill 已安装但 profile patch 根层未挂载（缺 - id: ponder-core）——'
-                + '成员会话将看不到 ponder_* 工具；请在 ' + patchPath + ' 的根层加：- insert: [{ id: ponder-core, name: ponder-skill }]')
+            // 根层是否挂了 ponder-skill —— 判"合成结果"，不能只看 profile 自己的 patch：
+            //   · 主路径：profile package.json 的 dsh.profile.bundles 含 ponder-skill（该 bundle 自带
+            //     cordis.patch.yml 里的 `- insert: [- id: ponder-core, name: ponder-skill]`）；
+            //   · 手工部署：profile 自己的 cordis.patch.yml 里有带 name: ponder-skill 的 insert 行。
+            // 注意 profile patch 里 `- id: ponder-core`（无 name）只是修改 bundle 条目字段，不算挂载。
+            let mounted = false
+            const pkgPath = pathx.join(dshHome, 'profiles', 'web', 'package.json')
+            try {
+              const pkg = JSON.parse(fsx.readFileSync(pkgPath, 'utf8'))
+              const bundles = (((pkg || {}).dsh || {}).profile || {}).bundles
+              mounted = Array.isArray(bundles) && bundles.includes('ponder-skill')
+            } catch { /* 无 package.json */ }
+            if (!mounted) {
+              const patchPath = pathx.join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
+              const patchText = fsx.existsSync(patchPath) ? fsx.readFileSync(patchPath, 'utf8') : ''
+              mounted = /-\s*id:\s*ponder-core\s*\n\s*name:\s*['"]?ponder-skill/.test(patchText)
+            }
+            if (!mounted) {
+              console.warn('[jarvis] ponder-skill 已安装但根层未挂载——成员会话将看不到 ponder_* 工具；'
+                + '请把 ponder-skill 加入 profile 的 dsh.profile.bundles（或在该 profile 的 cordis.patch.yml 里加 '
+                + '- insert: [{ id: ponder-core, name: ponder-skill }]）')
             }
           }
         } catch { /* 自检失败不阻断 */ }
