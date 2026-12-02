@@ -1187,12 +1187,24 @@ export function apply(ctx, config) {
                 }
               } catch { /* 解析失败按原逻辑 */ }
               let agent = null
+              // v0.16.10：初始化通道无会话——造一个最小伪 agent 供工具执行链使用
+              //   （工具里有 exec.agent.session.header.cwd 的访问，null 会 TypeError）。
+              //   它只承载 projectDir，不挂任何真实会话（scaffold 只建目录骨架，不触达会话状态）。
+              if (isScaffoldInit && !String((body && body.agent) || '').trim()) {
+                agent = {
+                  synthetic: true,
+                  session: { id: 'jarvis-init', header: { cwd: projectDir }, },
+                  ctx: null,
+                }
+              }
               try {
+                if (!agent) {
                 const agents = ctx.get('agents')
                 const wanted = String((body && body.agent) || '').trim()
                 const list = sessionFacts(agents)
                 const hit = wanted ? list.find((s) => s.id === wanted) : null
                 agent = hit ? (agents.list() || []).find((a) => a && a.session && a.session.id === hit.id) : pickAgent(agents, projectDir)
+                }
               } catch { agent = null }
               // 工作区以绑定的 agent 的 cwd 为准：工具按该 cwd 落盘，闸也按该会话判定，
               // 不能出现"闸判 A 工作区、文件写 B 工作区"的错位（多会话时必现）。
