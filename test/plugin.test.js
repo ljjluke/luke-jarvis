@@ -5952,3 +5952,26 @@ test('v0.16.0 ponder 不再内嵌：包内无 skills/ponder，apply 不再 boots
   assert.ok(!/syncDir\(ponderSrc, ponderDest/.test(src), 'apply 不应再从包内 bootstrap ponder')
   assert.ok(/未检测到外部思考器|~\/.dsh\/skills\/ponder/.test(src), 'apply 应提示外部 ponder 缺失（而非静默）')
 })
+
+// ── v0.16.1：成员工作中再起子会话可按需选预设（spawn 配 allowedAgentPresets；fork 不配）──
+test('成员预设：spawn 版 tool-subagent 必须配 allowedAgentPresets（否则子会话自选预设被禁）', () => {
+  const src = fs.readFileSync(new URL('../preset/agent.cordis.yml', import.meta.url), 'utf8')
+  // 定位 spawn 版 tool-subagent 块（provider: spawn）
+  // 定位「id: tool-subagent（非 fork）」块，窗口给足（避免注释/配置挤出）
+  const tuIdx = src.indexOf('- id: tool-subagent\n')
+  const block = src.slice(tuIdx, tuIdx + 1200)
+  assert.ok(/allowedAgentPresets:/.test(block), 'spawn 版 tool-subagent 必须配 allowedAgentPresets（放开成员自选预设）')
+  assert.ok(/jarvis-org/.test(block), 'allowedAgentPresets 必须含 jarvis-org')
+  // 至少含 3 个预设（不是写死单一）
+  // 数 allowedAgentPresets 段内的列表项（到下一个顶层 `- id:` 为止）——不依赖脆弱正则
+  const start = block.indexOf('allowedAgentPresets:')
+  const after = block.slice(start)
+  const nextItem = after.search(/\n\s*- id:/)  // 下一个工具块起点
+  const slice = nextItem > 0 ? after.slice(0, nextItem) : after
+  const count = slice.split('\n').filter((ln) => /^\s*- \S/.test(ln)).length
+  assert.ok(count >= 3, `allowedAgentPresets 应含 ≥3 个预设（不写死单一），实际 ${count}`)
+  // fork 版【不能】配 allowedAgentPresets（fork inheritsParentContext=true，配了运行时抛错）
+  const forkIdx = src.indexOf("provider: fork")
+  const forkBlock = src.slice(forkIdx, forkIdx + 300)
+  assert.ok(!/allowedAgentPresets:/ .test(forkBlock), 'fork 版 tool-subagent 不得配 allowedAgentPresets（inheritsParentContext=true 会抛错）')
+})

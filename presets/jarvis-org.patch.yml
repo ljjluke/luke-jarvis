@@ -258,6 +258,19 @@
                   provider: spawn
                   toolName: subagent
                   backgroundMode: continuable
+                  # v0.16.1：放开成员"工作中再起子会话"时按需选预设（否则 choices=undefined，自选被禁，只能继承自己那套）。
+                  # 列出全部已知预设（DSH 内置 + jarvis 家族），**不写死具体岗位**（岗位预设是动态蒸馏的）。
+                  # 新增预设：加到这里，或用 env JARVIS_MEMBER_PRESETS（逗号分隔）覆盖。
+                  # ⚠️ 只配 spawn：fork 版 inheritsParentContext=true，配了 allowedAgentPresets 会运行时抛
+                  #    "provider does not support independent agent preset selection"。
+                  allowedAgentPresets:
+                    - jarvis-org
+                    - jarvis-captain
+                    - standard
+                    - anchored-standard
+                    - minimal
+                    - ptc
+                    - cordis
 
               - id: tool-subagent-fork
                 name: '@deepseek-ai/dsh-tool-subagent'

@@ -6,6 +6,21 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.1] - 2026-12-02
+
+### 放开成员“工作中再起子会话”的预设自选（不再限制死）
+
+现状：成员预设(agent.cordis.yml) 的 tool-subagent 未配 allowedAgentPresets → choices=undefined
+→ 成员再起子会话时无法自选 agent_preset，只能继承自己那套工具 → “工作中按需用别的插件”物理不可行。
+
+修：给 spawn 版 tool-subagent 配 allowedAgentPresets（**列出全部已知预设，不写死具体岗位**：
+jarvis-org / jarvis-captain / standard / anchored-standard / minimal / ptc / cordis）。
+fork 版【不配】——fork provider inheritsParentContext=true，配了会运行时抛
+“provider does not support independent agent preset selection”（已代码核实）。
+新增岗位预设时：加进列表，或用 env JARVIS_MEMBER_PRESETS 覆盖，不必改代码。
+
+验证：dump 里 jarvis-org 的 spawn tool-subagent 带 7 个 allowedAgentPresets、fork 版无；
+688/688 测试（新增：spawn 必须配且≥3项、fork 必须不配）。
 ## [0.16.0] - 2026-12-02
 
 ### ponder 去内嵌 + 增强思考节点代码判定 + 岗位能力分配（用户定调：删内嵌、按需插件、思考器外置）
