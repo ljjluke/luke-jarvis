@@ -52,12 +52,13 @@ test('tierGuidance：三档文本各自可执行，easy 档给自检三条替代
   assert.ok(/easy-direct/.test(easy), '要标明档位')
   assert.ok(/自检三条/.test(easy), 'easy 档必须给替代动作（否则等于没要求）')
   assert.ok(/升级路径/.test(easy), '必须给出"干着发现不对就升级"的出口')
-  assert.ok(!/PONDER_SOLO/.test(easy), 'easy 档不该让成员去跑 ponder')
+  assert.ok(!/ponder_start/.test(easy), 'easy 档不该让成员去跑 ponder')
 
   const std = tierGuidance(PONDER_TIER.STANDARD)
-  assert.ok(/PONDER_SOLO/.test(std), '成员是 depth-1 子 agent，必须给 SOLO 模式提示')
-  assert.ok(/PONDER_DATA_DIR/.test(std), '必须给 per-run 数据目录（防多成员互相覆盖）')
-  assert.ok(/step-guard/.test(std), '必须给核验命令')
+  assert.ok(/ponder_start/.test(std), '必须给 ponder_* 插件工具开局（v0.16.3）')
+  assert.ok(/dataDir|per-run/.test(std), '必须说明 per-run 隔离（插件自动建 run 目录）')
+  assert.ok(/ponder_verify/.test(std), '必须给核验工具（ponder_verify）')
+  assert.ok(/没有 ponder_\* 工具|无 ponder_\* 工具|step-guard\.js/.test(std), '必须交代插件未挂载时的降级路径')
   assert.ok(/十阶段|interview/.test(std), '必须列出十阶段')
   assert.ok(/interview.*shensi.*divergence.*bagua.*plans.*converge.*score.*simulate.*debate.*synthesis/s.test(std),
     '十阶段必须按固定顺序列出（顺序错了整条管线就废了）')

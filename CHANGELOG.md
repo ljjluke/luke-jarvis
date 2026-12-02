@@ -6,6 +6,31 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.3] - 2026-12-02
+### 适配 ponder 插件化：思考器由「外部 skill」切换为「DSH 插件 ponder-skill」
+
+用户前提：ponder 已适配为 DSH 插件并安装（/opt/work/ponder-skill，注册 ponder_start / ponder_step / ponder_status / ponder_verify / ponder_memory + /ponder + 常驻协议 section）。jarvis 侧的契约、指令、核验原先只认旧 skill 形态，导致插件模式下「加载恒告警 + 核验恒 FAIL」。
+
+改动：
+
+- **runtime.js（provider 感知）**
+  - `resolvePonderDir` 新增插件探测分支：解析 `<profile>/node_modules/ponder-skill/skills/ponder`（source='plugin'，provider='plugin'）。优先级：`PONDER_SKILL_DIR`(env) > 插件 > `~/.dsh/skills/ponder` > 插件兜底。
+  - 新增 `resolvePonderPluginDir(dshHome)` / `providerOfDir(dir)`：按实际文件判形态（`scripts/step-guard.js`=plugin；`step-guard.cjs` 或 `stages/`=skill），不靠路径名猜。
+  - `ponderContractOk` 双形态契约：插件形态要求 `SKILL.md` + `scripts/step-guard.js` + 可加载的十阶段定义（插件没有 stages/*.json）；skill 形态仍要 stages≥9 + step-guard.cjs。
+
+- **review.js（核验器 jarvis_ponder_check）**
+  - dataDir 解析优先级：args.dataDir > runId 对应插件 run 目录（`<dshHome>/data/ponder/runs/<runId>/`）> 插件 runs/index.json 最近一次 > 全局目录。输出新增 `dataDir` / `pluginRunDir`。
+  - 顺序核验兼容：插件 run 按「completed 顺序」核验（step-guard 的 before 闸强制前置阶段全部完成才放行、after 逐阶段 push 到 completed → push 序即真实执行序），`orderSource='completed-order(plugin)'`。**仅当 dataDir 真落在插件 runs 目录下才启用该口径**；旧 bash 全局格式且无 sequence 仍判「顺序不可核验」（保真，不放宽）。
+  - 工具描述、render 同步新口径。
+
+- **指令文案**（deliberation.js tierGuidance / review.js brief+executionPrompt+think_deep ponderGuide / dsh-executor 续接线索）：全部由「bash step-guard.cjs + PONDER_SOLO」改为「ponder_start → ponder_step(before/after) → ponder_status → ponder_verify」插件工具流程；bash 降级仅作为「插件未挂载」时的兜底（脚本名修正为插件实际使用的 step-guard.js）。成员不再被告知「起不了子 agent 所以必须 SOLO」。
+
+- **plugin.js apply()**：ponder 自检改走 `resolvePonderDir` + `ponderContractOk`（不再硬编码 `~/.dsh/skills/ponder`）；**bin/luke-jarvis.mjs doctor** 优先认 ponder-skill 插件（包内 skills/ponder），其次旧 skill。
+
+未改：根层 `ponder-core` 挂载方式不变——实测 depth-1 子会话（preset=cordis，自身不含 ponder）可见全部 ponder_* 工具，故岗位预设无需重复挂载（重复会因 systemPrompt.section 名 `ponder:protocol` 全局唯一而冲突）。
+
+验证：693/693 测试通过；对真实插件 run（p_mx5p4f76_3qlk，无 sequence）核验 PASS 且 orderSource=completed-order(plugin)；乱序、缺阶段、零 agent、旧格式无 sequence 均按预期 FAIL。
+
 ## [0.16.2] - 2026-12-02
 
 ### 岗位级动态预设：CEO 按领域为岗位分配能力，运行期可新增

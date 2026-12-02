@@ -312,9 +312,10 @@ function createDshExecutor({ projectDir, getEngine, labelPrefix = 'jarvis-ticket
       `- 思考档位：${tier}${needsPonder ? '（必须真跑 ponder 十阶段，收口时逐单核验）' : '（免跑 ponder，自检三条即可）'}`,
       `- 外部查证：结论要有外部来源，不能拿模型记忆当查证；查不了就在回报里标「受限环境推演」`,
       ...(needsPonder ? [
-        `- 若本单已开始跑 ponder：run_id 与 PONDER_DATA_DIR 应记在 ${statusPath} 里`,
-        `  （压缩后忘了就查 STATUS.md；核验时 captain 要 run_id + dataDir + taskId 三样）`,
-        `- 成员会话有 subagent 权限（本环境 maxDepth=2）：ponder 发散阶段优先用原生 subagent 真并行（bagua≥8/plans≥5/debate≥3）；确实起不了子 agent时（如裸环境 maxDepth=1）才 export PONDER_SOLO=1 走逐维度自模拟——两者都必须在记录里如实标注`,
+        `- 若本单已开始跑 ponder：runId 与 dataDir 应记在 ${statusPath} 里`,
+        `  （压缩后忘了就查 STATUS.md；核验时 captain 要 runId + dataDir + taskId 三样）`,
+        `- ponder 已为 DSH 插件：用 ponder_start / ponder_step / ponder_verify 推进（自动 per-run 隔离）`,
+        `- 成员会话有 subagent 权限（本环境 maxDepth=2）：发散阶段优先用原生 subagent 真并行（bagua≥8/plans≥5/score≥3/simulate≥3/debate≥3），ponder_step 的 agents 报真实起并全部返回的数——伪报=核验 FAIL`,
       ] : []),
       `- 你的进度应写在：${statusPath}（若中断过，先读这个文件恢复上下文）`,
       `- 交付物目录：.jarvis/outputs/${ticket && ticket.id || '?'}/`,

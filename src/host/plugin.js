@@ -30,7 +30,7 @@ import { collect, listTrash } from './adapters/trash.js'
 import { SECTIONS, EVIDENCE_SECTIONS, COLLAB_FOUR, checkCollabHealth, validateCardShape, assessCardDepth, distillGuide, identifyIndustry, checkContentFingerprint } from './distill/index.js'
 import { JARVIS_SYSTEM_PROTOCOL, JARVIS_CULTURE } from './protocol/index.js'
 import { COORD_TASK_RE, TERMINAL_TASK_STATUS, ACTIVE_TEAM_MARKER_TTL_MS, ACTIVE_TEAM_MAX_AGE_MS, ARCHIVED_TEAM_RE, resolveOwnedTeams, looksLikePluginRepo, stateRootConflict, writeActiveTeamMarker } from './gates/ownership.js'
-import { setRuntimeContext, rememberExec, getRuntimeContext, getLatestExec, getResolvedWorkspace, resolveWorkspace, ponderVerifyProjectDir, getFsService, listNames, readTextSafe, hasTeamJson, markJarvisSession, isJarvisSession } from './runtime.js'
+import { setRuntimeContext, rememberExec, getRuntimeContext, getLatestExec, getResolvedWorkspace, resolveWorkspace, ponderVerifyProjectDir, getFsService, listNames, readTextSafe, hasTeamJson, markJarvisSession, isJarvisSession, resolvePonderDir, ponderContractOk } from './runtime.js'
 import { boardFilePath, readBoardItems, writeBoardItems, nextBoardId } from './state/board.js'
 import { companyStateFile, readCompanyState, writeCompanyState, syncCompanyState } from './state/company.js'
 import { setSelfEvolutionConfig, bindSelfEvolutionLive } from './state/selfconfig.js'
@@ -612,22 +612,21 @@ export function apply(ctx, config) {
       //   · 契约不匹配 → 记警告（不阻断插件加载；ponder_check/think 会据此明确报错）。
       // v0.16.0：jarvis 不再自带 ponder 副本（内嵌已删）。思考器 = 外部 provider（~/.dsh/skills/ponder）。
       //   不再从包内 bootstrap——外部没装就明确提示，由用户/CEO 安装（将来可换成插件 provider）。
-      const ponderDest = pathx.join(dshHome, 'skills', 'ponder')
-      const ponderExists = fsx.existsSync(ponderDest)
-      if (!ponderExists) {
-        console.warn('[jarvis] 未检测到外部思考器 (~/.dsh/skills/ponder) —— 增强思考节点将无法真跑 ponder；请安装 ponder skill 或设 PONDER_SKILL_DIR')
-      } else {
-        // 已存在：只做契约自检，不覆盖
-        try {
-          const stagesDir = pathx.join(ponderDest, 'stages')
-          let stages = 0
-          try { stages = fsx.readdirSync(stagesDir).filter((f) => String(f).endsWith('.json')).length } catch { stages = 0 }
-          const sg = fsx.existsSync(pathx.join(ponderDest, 'scripts', 'step-guard.cjs'))
-          if (stages < 9 || !sg) {
-            console.warn('[jarvis] 外部 ponder 契约不匹配（stages=' + stages + ', step-guard=' + sg + '）——ponder_check 会报错；请升级外部 ponder 或设 PONDER_SKILL_DIR')
+      // v0.16.3：ponder 已适配为 DSH 插件（ponder-skill）。provider 由 runtime 统一解析：
+      //   插件形态（<profile>/node_modules/ponder-skill/skills/ponder：SKILL.md + scripts/step-guard.js）
+      //   或旧 skill 形态（~/.dsh/skills/ponder：stages/*.json + scripts/step-guard.cjs）。
+      //   jarvis 只校验契约、不改写（尊重外部安装/升级）。
+      try {
+        const ponderResolved = resolvePonderDir(pkgRoot)
+        if (!ponderResolved) {
+          console.warn('[jarvis] 未检测到可用思考器（既无 ponder-skill 插件，也无 ~/.dsh/skills/ponder）——增强思考节点将无法真跑 ponder；请安装 ponder 插件或 ponder skill')
+        } else {
+          const contract = ponderContractOk(ponderResolved.dir)
+          if (!contract.ok) {
+            console.warn('[jarvis] 思考器契约不匹配（provider=' + contract.provider + ', dir=' + ponderResolved.dir + '）：' + (contract.reason || '未知原因') + '——ponder_check 会报错；请升级 ponder')
           }
-        } catch { /* 自检失败不阻断 */ }
-      }
+        }
+      } catch { /* 自检失败不阻断 */ }
     } catch { /* skill 同步失败绝不能阻断插件加载 */ }
     // 设置面板配置落定（volatile 字段是 { get() } 引用：绑定实时 getter，面板保存即生效；
     // 测试/旧运行时的裸值走同一桥，非法值忽略，与旧语义一致）

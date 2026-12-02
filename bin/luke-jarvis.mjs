@@ -40,6 +40,30 @@ const opt = (name, fallback = '') => {
 const has = (name) => args.includes(`--${name}`)
 
 const DSH_HOME = path.resolve(opt('home', process.env.DSH_HOME || path.join(os.homedir(), '.dsh')))
+
+
+/** 查找已安装的 ponder-skill DSH 插件包内 skills/ponder 目录（v0.16.3）。 */
+function findPonderPluginSkillDir() {
+  const explicit = String(process.env.PONDER_PLUGIN_DIR || '').trim()
+  const bases = []
+  if (explicit) bases.push(explicit)
+  const profilesDir = path.join(DSH_HOME, 'profiles')
+  try {
+    for (const name of fs.readdirSync(profilesDir)) {
+      if (name === 'node_modules' || name.startsWith('.')) continue
+      bases.push(path.join(profilesDir, name, 'node_modules', 'ponder-skill'))
+    }
+  } catch { /* 无 profiles */ }
+  for (const base of bases) {
+    for (const c of [path.join(base, 'skills', 'ponder'), base]) {
+      try {
+        if (fs.existsSync(path.join(c, 'SKILL.md')) && fs.existsSync(path.join(c, 'scripts', 'step-guard.js'))) return c
+      } catch { /* 下一个 */ }
+    }
+  }
+  return null
+}
+
 const PROFILES_DIR = path.join(DSH_HOME, 'profiles')
 const DRY = has('dry-run')
 
@@ -227,15 +251,25 @@ async function doctor() {
   step('技能')
   const jarvisSkill = path.join(DSH_HOME, 'skills/jarvis/SKILL.md')
   fs.existsSync(jarvisSkill) ? ok('skills/jarvis/SKILL.md') : fail('skills/jarvis/SKILL.md 不存在 —— 运行 npx luke-jarvis setup')
-  const ponderDir = String(process.env.PONDER_SKILL_DIR || '').trim() || path.join(DSH_HOME, 'skills/ponder')
-  if (fs.existsSync(ponderDir)) {
-    let stages = 0
-    try { stages = fs.readdirSync(path.join(ponderDir, 'stages')).filter((f) => f.endsWith('.json')).length } catch { /* missing */ }
-    stages >= 9 ? ok(`skills/ponder（stages=${stages}）`) : fail(`skills/ponder stages=${stages}（期望 >= 9，可能没拷全）`)
-    fs.existsSync(path.join(ponderDir, 'scripts/step-guard.cjs'))
-      ? ok('ponder scripts/step-guard.cjs')
-      : fail('ponder scripts/step-guard.cjs 缺失（成员交活闸会卡死）')
-  } else warn('外部思考器 ponder 未安装（' + ponderDir + '）——增强思考节点将无法真跑；请安装 ponder skill 或设 PONDER_SKILL_DIR（jarvis 不再随包自带）')
+  // v0.16.3：优先认 ponder-skill DSH 插件（插件包内 skills/ponder），其次旧 skill 形态
+  const pluginDir = findPonderPluginSkillDir()
+  if (pluginDir) {
+    ok('ponder 插件（ponder-skill）：' + pluginDir)
+    fs.existsSync(path.join(pluginDir, 'scripts', 'step-guard.js'))
+      ? ok('ponder scripts/step-guard.js')
+      : fail('ponder scripts/step-guard.js 缺失（十阶段状态机不可用）')
+    fs.existsSync(path.join(pluginDir, 'SKILL.md')) ? ok('ponder SKILL.md') : fail('ponder SKILL.md 缺失')
+  } else {
+    const ponderDir = String(process.env.PONDER_SKILL_DIR || '').trim() || path.join(DSH_HOME, 'skills/ponder')
+    if (fs.existsSync(ponderDir)) {
+      let stages = 0
+      try { stages = fs.readdirSync(path.join(ponderDir, 'stages')).filter((f) => f.endsWith('.json')).length } catch { /* missing */ }
+      stages >= 9 ? ok(`skills/ponder（stages=${stages}）`) : fail(`skills/ponder stages=${stages}（期望 >= 9，可能没拷全）`)
+      fs.existsSync(path.join(ponderDir, 'scripts', 'step-guard.cjs'))
+        ? ok('ponder scripts/step-guard.cjs')
+        : fail('ponder scripts/step-guard.cjs 缺失（交活闸会卡死）')
+    } else warn('思考器未安装（无 ponder-skill 插件、无 ' + ponderDir + '）——增强思考节点将无法真跑；请安装 ponder 插件或 ponder skill')
+  }
 
   step('预设')
   const installedPatch = path.join(PROFILES_DIR, 'web', 'node_modules/luke-jarvis/cordis.patch.yml')

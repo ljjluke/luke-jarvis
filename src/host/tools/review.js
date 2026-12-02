@@ -154,7 +154,7 @@ export const REVIEW_TOOLS = [
   {
     name: 'jarvis_member_brief',
     description:
-      '成员开工须知生成器（**派活必带**——lyj 教训：jarvis 协议只在 captain 会话里、成员会话看不到协议全文，结果整个项目 35 个会话里只有 CEO 一个真跑了 ponder，猎头/各专家 0 次；CEO 那 30 个子 agent 是"他一个人的思考过程"，不等于"各角色独立视角"）——**captain/CEO 每次派活（create_task 描述 或 send_message）必须把本工具生成的须知原文附上**，成员才知道：开工前先按自己的角色卡跑 ponder 满血十阶段（而不是等着被指挥）、怎么跑（**优先用 skill 工具加载 ponder**；成员若没有 skill 工具，才退化为 bash 直调 step-guard.cjs + 读 stages/*.json——先探测再用，别默认自己没有）、产出要回传 run_id/dataDir/evidenceDir 供核验、以及黑板/问题上行三件套/资源上报/回报格式等协议要点。不附须知 = 成员退回"执行手"模式（只照消息干活、不做独立判断）= 全公司只有 CEO 一个有脑子的缺陷。',
+      '成员开工须知生成器（**派活必带**——lyj 教训：jarvis 协议只在 captain 会话里、成员会话看不到协议全文，结果整个项目 35 个会话里只有 CEO 一个真跑了 ponder，猎头/各专家 0 次；CEO 那 30 个子 agent 是"他一个人的思考过程"，不等于"各角色独立视角"）——**captain/CEO 每次派活（create_task 描述 或 send_message）必须把本工具生成的须知原文附上**，成员才知道：开工前先按自己的角色卡跑 ponder 满血十阶段（而不是等着被指挥）、怎么跑（**ponder 已是 DSH 插件：直接用 ponder_start/ponder_step/ponder_verify 工具推进**；环境若确无 ponder_* 工具才退化为 bash 直调 step-guard.js——先探测再用，别默认自己没有）、产出要回传 runId/dataDir/evidenceDir 供核验、以及黑板/问题上行三件套/资源上报/回报格式等协议要点。不附须知 = 成员退回"执行手"模式（只照消息干活、不做独立判断）= 全公司只有 CEO 一个有脑子的缺陷。',
     parameters: {
       type: 'object',
       properties: {
@@ -165,7 +165,7 @@ export const REVIEW_TOOLS = [
         task: { type: 'string', description: '本次派给他的任务（写清交付物与验收）——须知会带上"你的本次任务"一节' },
         stakes: { type: 'string', description: '本次任务赌注 high/medium/low（默认 medium）——决定 ponder 深度说明' },
         projectDir: { type: 'string', description: '项目目录（默认当前工作目录）——用于给出黑板/产出/ponder 数据目录路径' },
-        ponderDir: { type: 'string', description: 'ponder 技能目录（默认 ~/.dsh/skills/ponder）——成员无 skill 工具时按此路径用 bash 直接跑' },
+        ponderDir: { type: 'string', description: 'ponder 实现目录（缺省自动探测：DSH 插件 ponder-skill 包内 skills/ponder，其次 ~/.dsh/skills/ponder）——仅在环境无 ponder_* 工具时按此路径用 bash 直接跑 step-guard.js' },
       },
       required: ['roleName'],
     },
@@ -206,7 +206,7 @@ export const REVIEW_TOOLS = [
         const protocolRefresh = [
           '【协议刷新 · 贾维斯】你所在工作区已升级到新版 jarvis——以下是升级后的成员协议（与你的角色卡不冲突，是新增的团队级约束），请立即纳入你的工作方式：',
           '① **深度思考（ponder 十阶段，可用资源不是闸）**：要做判断时（分析需求/方案决策/难点定位/返工根因/分歧/变更影响/收口判定/回应质疑）值得用它跑一轮（interview→shensi→divergence→bagua→plans→converge→score→simulate→debate→synthesis）；**开工推演人人必做**（审题→≥3 方案→择优→复盘，结果进第一份回报，不分赌注档）。插件不校验、不记录——交付里体现得出思考（反方攻击/失效边界/置信度）就行。',
-          '② ponder 执行（**第一优先：有 skill 工具就 `skill(ponder)` 加载**，按十阶段跑；没有 skill 才走下面 bash 路径）：export PONDER_DATA_DIR=<项目>/.jarvis/ponder-runs/<run_id>/ → **发散阶段优先用原生 subagent 真并行**（本环境 maxDepth=2，bagua≥8/plans≥5/debate≥3 各起独立子agent并等全部返回）；**确实起不了子agent（maxDepth=1 裸环境）才 export PONDER_SOLO=1** 走逐维度自模拟 → node <ponder技能>/scripts/step-guard.cjs init "<问题>" → 逐阶段 before/after → verify 自检 → 回报 run_id+dataDir+evidenceDir（派活方用 jarvis_ponder_check 核验：顺序/完整性/产出文件；SOLO run 的 agent 数按 0 核验不算缺陷，真并行 run 须达标）。',
+          '② ponder 执行（**第一优先：ponder_* 插件工具**）：ponder_start(question, stakes) 开局 → **发散阶段优先用原生 subagent 真并行**（本环境 maxDepth=2，bagua≥8/plans≥5/score≥3/simulate≥3/debate≥3 各起独立子agent并等全部返回，agents 报真实数）→ 逐阶段 ponder_step(before/after) → ponder_verify(runId, evidenceDir) 自检 → 回报 runId+dataDir+evidenceDir（派活方用 jarvis_ponder_check 核验：顺序/完整性/子agent数/产出文件）。**仅环境无 ponder_* 工具时**才退回 bash step-guard.js——两者都没有就写 skipReason 标 blocked。',
           '③ 黑板即真相：问题/发现/决策/风险/阻塞/接口变更/资源需求 → jarvis_board 写公屏；资源需求（尤其只有客户能给的）必须上公屏闭环。',
           '④ 问题上行三件套：绕不开/无法抉择 → jarvis_escalate（问题+已尝试+风险细节+需决策什么），缺项打回。',
           '⑤ 卡住限时上报：同一问题约20-30分钟无进展必须上报；生产操作卡住立即上报。',
@@ -272,8 +272,9 @@ export const REVIEW_TOOLS = [
       const ponderResolved = resolvePonderDir(_pkgRoot)
       const ponderDir = String(args.ponderDir ?? '').trim() || (ponderResolved ? ponderResolved.dir : path.join(home, '.dsh/skills/ponder'))
       const ponderContract = ponderContractOk(ponderDir)
-      const dataDirHint = projectDir + '/.jarvis/ponder-runs/<你的 run_id>/'
-      const sg = ponderDir + '/scripts/step-guard.cjs'
+      const dataDirHint = projectDir + '/.jarvis/ponder-runs/<你的 runId>/'
+      // 降级路径用的脚本（插件形态是 step-guard.js；旧 skill 形态是 step-guard.cjs）
+      const sg = ponderDir + (ponderContract.provider === 'plugin' ? '/scripts/step-guard.js' : '/scripts/step-guard.cjs')
 
       // 🎴 角色卡真注入（用户质疑点：卡只在写侧用、读侧没人读 → 成员其实没按大佬方式工作）
       const fsSvcForCard = getFsService(exec)
@@ -328,26 +329,21 @@ export const REVIEW_TOOLS = [
         '- **💡 空闲找活（自主性，交完活别干等）**：汇报 ready/blocked/failed 之后、收尾之前，花一分钟看工作区——黑板未决项（jarvis_board）、.jarvis/docs/ 教训、需求规格/待办里有没有明确的下一个活？有就用 jarvis_ticket action=propose 提案（title/why/deliberation 推演摘要/basis 依据缺一不可），captain 裁决通过才开单；没找到明确的活就直接收尾，不许为提案而提案。你发现的问题比 captain 多——你天天在一线。',
         `- 本单赌注=${stakes}：low 可精简各阶段子 agent 规模，阶段骨架照旧；想跳过某阶段请自己判断并说明理由。`,
         '- **把本角色卡六段式作为"人物视角"注入画像**（思维模型/方法论/红线），让十阶段按这个人的方法论跑，而不是通用分析师套路。',
-        '- **没有 skill 工具也能跑**（成员环境常缺 skill 工具——直接用 bash，效果相同）：',
-        '```bash',
-        '# 1) 起一个隔离数据目录（防与其他成员互相覆盖）',
-        `export PONDER_DATA_DIR="${dataDirHint}"`,
-        'mkdir -p "$PONDER_DATA_DIR"',
-        '# 成员有 subagent 权限（本环境 maxDepth=2）：发散阶段优先用原生 subagent 真并行（不必 SOLO）；',
-        '# 确实起不了子 agent（裸环境 maxDepth=1）才下面的 SOLO 逐维度自模拟：',
-        `export PONDER_SOLO=1  # 仅当起不了子 agent 时加：SOLO 自模拟，主线程逐维度成文；能起子 agent就不要加`,
-        '# 2) 初始化本次 run（记下返回的 run_id）',
-        `node ${sg} init "<本次任务/决策摘要>"`,
-        '# 3) 逐阶段执行：每阶段前 before、做完 after（阶段名与顺序固定）',
-        `node ${sg} before interview`,
-        `#    …按 ${ponderDir}/stages/<阶段>.json 的提示跑该阶段（配合 engine/*.md 的方法）…`,
-        `node ${sg} after interview 0 0.45`,
-        '#      …shensi/divergence/bagua/plans/converge/score/simulate/debate/synthesis 依次同样处理',
-        '#      （有 subagent 权限优先真并行：bagua≥8、plans≥5、score≥3、simulate≥3、debate≥3，各阶段起独立子 agent 并等其全部返回；起不了子 agent 才 PONDER_SOLO=1 逐维度自模拟，agent 数闸自动放宽）…',
-        '# 4) 提交前自检（自己核对阶段是否跑完）',
-        `node ${sg} verify <run_id> --evidence "$PONDER_DATA_DIR"`,
+        '- **ponder 已安装为 DSH 插件**：直接用 ponder_* 工具推进（比 bash 省心：自动 per-run 隔离 + 状态机防乱序）：',
+        '```text',
+        '# 1) 开局（自动建隔离 run 目录并返回 runId + dataDir，无需手动 export/mkdir）',
+        'ponder_start(question="<本次任务/决策摘要>", stakes="<high|medium|low>")',
+        '# 2) 逐阶段推进：before 校验前置 → 执行该阶段 → after 记录（agents=真实起并全部返回的子agent数）',
+        'ponder_step(runId=<runId>, stage="interview", phase="before")',
+        'ponder_step(runId=<runId>, stage="interview", phase="after", agents=<真实数>, certainty=<0-1>)',
+        '#    …shensi/divergence/bagua/plans/converge/score/simulate/debate/synthesis 依次同样推进',
+        '#    （顺序错了 before 当场 BLOCKED；发散阶段真并行优先：bagua≥8/plans≥5/score≥3/simulate≥3/debate≥3，',
+        '#      agents 报真实数——虚报=核验 FAIL；本部署 subagent.maxDepth=2，成员能起子 agent）',
+        '# 3) 不确定进度先 ponder_status(runId)；交活前 ponder_verify(runId, evidenceDir=<产出目录>) —— PASS 才许报完成',
         '```',
-        `- 跑了就把 **run_id + PONDER_DATA_DIR + 产出目录** 一起带回（派活方想复核时 jarvis_ponder_check 能查顺序/完整性/子 agent 数/产出文件）；没跑就不用编 run_id。`,
+        '- **只有插件未挂载（环境里没有 ponder_* 工具）时**，才退回 bash：`node <ponder技能目录>/scripts/step-guard.js init/before/after/verify`。',
+        `- 回报带回 **runId + dataDir（ponder_start 返回的绝对路径）+ 产出目录**（派活方用 jarvis_ponder_check 核验顺序/完整性/子agent数/产出）；没跑就不用编 runId。`,
+        '- 阶段方法（画像/神思/发散/八卦镜/方案…的提示）读插件内置 skill：ponder 的 SKILL.md 与 scripts/（stages 提示由 SKILL.md 十阶段合同给出，插件版无独立 stages/*.json）。',
         '- 低赌注任务可精简子 agent 规模；跑不了/不打算跑，说明一句理由即可（插件不拦）。',
         '',
         '## 三、协议要点（成员会话看不到 jarvis 协议全文，这里给你必备项）',
@@ -377,8 +373,8 @@ export const REVIEW_TOOLS = [
         '6. 置信度：高/中/低 + 一句理由（信息不足就写低，不许硬装高）',
         '7. 未提及细节/盲点：<你主动挖出的"需求没说但客户会在意"的点>',
         '8. 阻塞/风险：<有则写：卡在哪+已试什么+要谁给什么+预计何时给；无则写"无">',
-        '9. ponder 核验（**standard/complex 档必填，缺此项按未完成打回**）：贴 `step-guard.cjs verify` 的原始输出（须含 verdict=PASS 与十阶段清单）。格式示例：`verify: PASS | completed=10/10 | run_id=run_xxx`。easy-direct 档填 `skipReason=difficulty=easy`。',
-        '   —— 为什么要贴原始输出：captain 用 jarvis_ponder_check 核验时读的是 step-guard 状态文件，但**收口闸要看到"你真的跑过并自检过"的证据**；只有 run_id 不足以证明按序跑全十阶段（completed 是集合，看不出顺序）。',
+        '9. ponder 核验（**standard/complex 档必填，缺此项按未完成打回**）：贴 `ponder_verify` 的原始输出（须含 verdict=PASS 与十阶段清单）。格式示例：`PASS | completed=10/10 | runId=p_xxx_xxxx | dataDir=/root/.dsh/data/ponder/runs/p_xxx_xxxx`。easy-direct 档填 `skipReason=difficulty=easy`。',
+        '   —— 为什么要贴原始输出：captain 用 jarvis_ponder_check 核验时读的是同一 run 目录状态文件，但**收口闸要看到"你真的跑过并自检过"的证据**；只报 runId 不足以证明按序跑全十阶段。',
         '```',
         '- **为什么是这几段**：4/5/6 就是 ponder 真正产出的东西（对抗、边界、置信度）。插件不查你跑没跑某个步骤，但**交付物里看不出这三样 = 思考没发生**——用产物证明思考，不用调用记录证明。',
         '- **声称"已完成/已改好"之前，先自己回看产物确认它真的变了且符合要求**（文件读回/看 diff；改在副本/备份上=没改）；没成功就如实说没成功。',
@@ -394,7 +390,7 @@ export const REVIEW_TOOLS = [
       const executionPrompt = [
         `你是「${role}」，本项目团队正式成员（不是执行手）。以下是你作为成员必须遵守的协议（写入你的系统 prompt，不是可选项）：`,
         '① **深度思考（ponder 十阶段，可用资源不是闸）**：要做判断时（分析需求/方案决策/难点定位/返工根因/分歧/变更影响/收口判定/回应质疑）值得用它跑一轮（interview→shensi→divergence→bagua→plans→converge→score→simulate→debate→synthesis）；**开工推演人人必做**（审题→≥3 方案→择优→复盘，结果进第一份回报，不分赌注档）。插件不校验、不记录——交付里体现得出思考（反方攻击/失效边界/置信度）就行。',
-        `② ponder 执行（无 skill 工具用 bash 等价）：export PONDER_DATA_DIR="${dataDirHint}" → node ${sg} init "<问题>" → 逐阶段 before/after → verify 自检 → 回报 run_id+dataDir+evidenceDir（派活方用 jarvis_ponder_check 核验：顺序/完整性/子agent数/产出文件）。`,
+        '② ponder 执行（**ponder 已是 DSH 插件**）：ponder_start(question, stakes) → 逐阶段 ponder_step(runId, stage, phase="before") → 执行该阶段 → ponder_step(..., phase="after", agents=<真实子agent数>, certainty) → ponder_status 查进度 → ponder_verify(runId, evidenceDir) 自检；回报 runId+dataDir+evidenceDir（派活方用 jarvis_ponder_check 核验）。**仅当环境无 ponder_* 工具时**才退回 bash step-guard.js。',
         '③ 黑板即真相：问题/发现/决策/风险/阻塞/接口变更/资源需求 → jarvis_board 写公屏；资源需求（尤其只有客户能给的）必须上公屏闭环，不许假装有。',
         '④ 问题上行三件套：绕不开/无法抉择 → jarvis_escalate（问题+已尝试+风险细节+需决策什么），缺项打回；不许沉默/假装解决。',
         '⑤ 卡住限时上报：同一问题排查约20-30分钟无进展必须上报；生产操作卡住立即上报；执行CEO当前最高优先级指令，不被低优先级细节带走。',
@@ -408,7 +404,7 @@ export const REVIEW_TOOLS = [
         mustRunPonder: false,
         cardPath: card ? card.relPath : '',
         cardMissing: !card,
-        sendsBack: ['runId', 'dataDir(PONDER_DATA_DIR)', 'evidenceDir(阶段产出目录)', 'verifyPASS(step-guard verify 原始输出，须含 verdict=PASS)', '交付物路径', '阻塞/风险'],
+        sendsBack: ['runId', 'dataDir(ponder_start 返回的 run 目录)', 'evidenceDir(阶段产出目录)', 'verifyPASS(ponder_verify 原始输出，须含 verdict=PASS)', '交付物路径', '阻塞/风险'],
         // 缺卡时 verdict 必须**第一句就说**——调用方（CEO/模型）常只读 verdict 不读 brief 正文，
         // 把提示埋在正文里等于没提。用户实测「看不到蒸馏角色」就是只看到了一句"已生成须知"。
         verdict: card
@@ -421,7 +417,7 @@ export const REVIEW_TOOLS = [
   {
     name: 'jarvis_think_deep',
     description:
-      '角色深度思考器（智能路由版，防幻觉核心）：**先按难度路由，再决定 ponder 深度**——easy（模式化/可逆/有现成做法/改动面小）→ 免 ponder 直做（产出仍带自检三条）；standard → 加载 ponder 十阶段框架、阶段内精简；complex（新颖/不可逆/多方耦合/高赌注）→ 满血十阶段含可谬自评。十阶段资源全部在 ponder 技能包内自包含随 luke-jarvis 自带：stages/*.json + engine/*.md + scripts/step-guard.cjs + scripts/_lib/。standard/complex：step-guard.cjs init 开始本次 run，把本角色卡六段式作为"人物视角"注入画像后跑完，产出按衔接契约回填（counter←divergence/bagua/debate、realityCheck←interview/无知自检、confidence←converge/certainty、conclusion←synthesis、limits←epistemic_status）。**路由判据（宁重勿轻）**：不可逆/对外承诺/无先例/多方分歧/用户明确要质量 → 至少 standard；机械执行/秒答/改了能立刻回滚 → easy。**拿不准就升一档**：easy 干着发现复杂 → 立即升级重调（difficulty=complex），升级不算返工；该跑没跑 = 缺陷，不该跑硬跑 = 浪费。产出带 run_id 溯源（easy 直做除外），可直接喂给 jarvis_review 做分歧裁决双方依据（thinkA/thinkB）。铁律：真实情况优先于角色卡；宁 60 分诚实不要 90 分编造；standard/complex 跳过 ponder 必须显式声明 skipReason 并留痕，禁止静默降级；查证类阶段（bagua 引源/divergence 查资料）**优先用默认搜索工具 web_search，真失败才降级（降级须是用户知情同意的降级，标注"受限环境推演"）**。',
+      '角色深度思考器（智能路由版，防幻觉核心）：**先按难度路由，再决定 ponder 深度**——easy（模式化/可逆/有现成做法/改动面小）→ 免 ponder 直做（产出仍带自检三条）；standard → 用 ponder 插件十阶段框架、阶段内精简；complex（新颖/不可逆/多方耦合/高赌注）→ 满血十阶段含可谬自评。**ponder 已是 DSH 插件**：环境里有 ponder_start/ponder_step/ponder_status/ponder_verify 工具，十阶段合同由插件内的 skill「ponder」提供（SKILL.md + scripts/step-guard.js）。standard/complex：ponder_start 开局（自动 per-run 隔离到 <dshHome>/data/ponder/runs/<runId>/），把本角色卡六段式作为"人物视角"注入画像后跑完，产出按衔接契约回填（counter←divergence/bagua/debate、realityCheck←interview/无知自检、confidence←converge/certainty、conclusion←synthesis、limits←epistemic_status）。**路由判据（宁重勿轻）**：不可逆/对外承诺/无先例/多方分歧/用户明确要质量 → 至少 standard；机械执行/秒答/改了能立刻回滚 → easy。**拿不准就升一档**：easy 干着发现复杂 → 立即升级重调（difficulty=complex），升级不算返工；该跑没跑 = 缺陷，不该跑硬跑 = 浪费。产出带 run_id 溯源（easy 直做除外），可直接喂给 jarvis_review 做分歧裁决双方依据（thinkA/thinkB）。铁律：真实情况优先于角色卡；宁 60 分诚实不要 90 分编造；standard/complex 跳过 ponder 必须显式声明 skipReason 并留痕，禁止静默降级；查证类阶段（bagua 引源/divergence 查资料）**优先用默认搜索工具 web_search，真失败才降级（降级须是用户知情同意的降级，标注"受限环境推演"）**。',
     parameters: {
       type: 'object',
       properties: {
@@ -506,7 +502,7 @@ export const REVIEW_TOOLS = [
         role: roleName,
         stakes,
         route,
-        ponderGuide: `【${roleName} · ${stakes} 赌注 · ${route} · 加载 ponder 技能】\n${depthNote}${forceNote}\n1. 用 skill 工具加载 ponder 技能（DSH 平台级十阶段管线，工具已注册）——step-guard.cjs init 开始本次 run；\n1a. per-run 隔离（防多成员并发互相覆盖 step-guard.json——runtime-paths.cjs 原生支持 PONDER_DATA_DIR env 覆盖 dataRoot）：本次 run 用独立数据目录 PONDER_DATA_DIR=<项目>/.jarvis/ponder-runs/<run_id>/ 或按 run_id 隔离的临时目录，跑完把 run_id 与阶段产出写回项目；禁止多成员共用同一全局 step-guard.json；\n2. 把本角色卡六段式全文（roleCard）作为 ponder 画像的"人物视角"注入（先于/并入 interview 五诊：思维模型=该人物怎么看问题、核心方法论=该人物的 HOW、决策红线=该人物不做什么）【本卡方法论=${howText}】，确保十阶段（shensi 前提审视/bagua 8 维盲点/plans 方案/synthesis 结论）全程以该人物方法论驱动，而不是通用分析师思考；\n3. 跑完整十阶段：interview→shensi→divergence→bagua→plans→converge→score→simulate→debate→synthesis（**严格按此固定顺序，不得乱序、不得合并评分与推演、一个阶段都不能少**；子 agent 必须全部返回才进下一步；每步 step-guard before/after 记录）——${isFull ? '阶段与 agent 规模全量' : '各阶段 agent 规模按 standard 精简（如 bagua 4 维/辩论 2 立论）但阶段一个不少' }；\n3a. **提交前自检（必做，防"声称跑完实际乱序/缺阶段"）**：跑 step-guard.cjs verify <run_id> --evidence <本次数据目录>——只有 verdict=PASS（十阶段按序完整、子 agent 数达标、阶段产出落盘）才允许上报"ponder 已完成"；FAIL 先补齐再交。**step-guard 的 completed 是集合、看不出顺序，所以"全部 RECORDED"这句话本身证明不了按序跑全。**\n4. 产出按衔接契约回填：counter←divergence+bagua+debate 汇总去重、realityCheck←interview+无知自检、confidence←converge/certainty（0-1 映射 low/medium/high）、conclusion←synthesis、limits←各阶段 epistemic_status；${stakes === 'high' ? 'high 须含可谬自评（见上）。' : ''}\n5. 把 run_id、**本次 PONDER_DATA_DIR（数据目录路径）**与阶段产出目录一并写入输出——CEO/贾维斯会用 jarvis_ponder_check 工具拿这三样核验（run_id 只证明"跑过一次"，不证明"按序跑全十阶段"）；\n6. 若 ponder 技能不可用（无 skill 工具/运行时缺失）或用户明示成本优先 → 允许降级，但必须显式声明 skipReason 并上报留痕（评审按"未做深度对抗"降级标注置信度），禁止静默降级；查证类阶段（bagua 引源/divergence 查资料）**优先用默认搜索工具 web_search（先真调一次再判断，不许凭转述预设不可用）**，web_search 真报错 → 按资源/问题上行上报（充值/换 key/修配置），用户知情同意后才降级并标注"受限环境推演"。\n最终按衔接契约输出 JSON：{"premises":[…],"perspective":"以角色卡方法论的第一判断","counter":[…],"failure":"失败路径","realityCheck":[…],"limits":"诚实边界","conclusion":"保留结论","confidence":"low|medium|high","runId":"ponder run_id","ponderDataDir":"本次数据目录路径","evidenceDir":"阶段产出目录路径","skipReason":"降级原因或空"}。`,
+        ponderGuide: `【${roleName} · ${stakes} 赌注 · ${route} · 用 ponder 插件（ponder_* 工具）】\n${depthNote}${forceNote}\n1. **ponder_start(question, stakes)** 开局（DSH 插件，已注册 ponder_* 工具；自动 per-run 隔离到 <dshHome>/data/ponder/runs/<runId>/，不用手动设 PONDER_DATA_DIR）——返回 runId 与 dataDir，后续都用它；\n2. 把本角色卡六段式全文（roleCard）作为 ponder 画像的"人物视角"注入（先于/并入 interview 五诊：思维模型=该人物怎么看问题、核心方法论=该人物的 HOW、决策红线=该人物不做什么）【本卡方法论=${howText}】，确保十阶段全程以该人物方法论驱动，而不是通用分析师思考；\n3. 完整十阶段用 ponder_step 推进：interview→shensi→divergence→bagua→plans→converge→score→simulate→debate→synthesis（**严格按此固定顺序，不得乱序、不得合并评分与推演、一个阶段都不能少**；每阶段 phase="before" 放行 → 执行 → phase="after" 报真实 agents 数；子 agent 必须全部返回才进下一步；顺序错了 before 当场 BLOCKED）——${isFull ? '阶段与 agent 规模全量' : '各阶段 agent 规模按 standard 精简（如 bagua 4 维/辩论 2 立论）但阶段一个不少' }；\n3a. **提交前自检（必做）**：ponder_verify(runId, evidenceDir=<阶段产出目录>)——只有 verdict=PASS（十阶段按序完整、子 agent 数达标、阶段产出落盘）才允许上报"ponder 已完成"；FAIL 先补齐再交；\n4. 产出按衔接契约回填：counter←divergence+bagua+debate 汇总去重、realityCheck←interview+无知自检、confidence←converge/certainty（0-1 映射 low/medium/high）、conclusion←synthesis、limits←各阶段 epistemic_status；${stakes === 'high' ? 'high 须含可谬自评（见上）。' : ''}\n5. 把 runId、**dataDir（ponder_start 返回的 run 目录）**与阶段产出目录一并写入输出——CEO/贾维斯会用 jarvis_ponder_check 拿这三样核验；\n6. 若环境**无 ponder_* 工具**（插件未挂载）或用户明示成本优先 → 允许降级（先试 bash step-guard.js），但必须显式声明 skipReason 并上报留痕，禁止静默降级；查证类阶段（bagua 引源/divergence 查资料）**优先用默认搜索工具 web_search（先真调一次再判断）**，真报错 → 按资源/问题上行上报（充值/换 key/修配置），知情同意后才降级并标注"受限环境推演"。\n最终按衔接契约输出 JSON：{"premises":[…],"perspective":"以角色卡方法论的第一判断","counter":[…],"failure":"失败路径","realityCheck":[…],"limits":"诚实边界","conclusion":"保留结论","confidence":"low|medium|high","runId":"ponder runId","ponderDataDir":"dataDir","evidenceDir":"阶段产出目录路径","skipReason":"降级原因或空"}。`,
         premises: `（已转 ponder 十阶段，本字段不适用——见 ponderGuide）`,
         perspective: `（已转 ponder 十阶段——以「${roleName}」角色卡方法论【${howText}】注入画像驱动全程）`,
         counter: `（已转 ponder 十阶段——由 divergence/bagua/debate 产出反方）`,
@@ -522,7 +518,7 @@ export const REVIEW_TOOLS = [
   {
     name: 'jarvis_ponder_check',
     description:
-      'ponder 真实性核验器（防"声称跑完十阶段但实际乱序/缺阶段/无产出"——**成员汇报"ponder 已跑完"时必须用它校验，不许听自报**）：读取该 run 的 step-guard 状态 + 项目阶段产出，五查：①**完整性**（十阶段 interview→shensi→divergence→bagua→plans→converge→score→simulate→debate→synthesis 是否全部记录，缺哪些）；②**顺序**（sequence 记录的先后是否符合固定顺序——completed 只是集合看不出顺序，无 sequence 记录=顺序无法核验）；③**子 agent 数**（各阶段是否达下限：bagua≥8/plans≥5/score≥3/simulate≥3/debate≥3）；④**产出证据**（给了 evidenceDir 就逐阶段查产出文件是否真落盘——记录完成却无产出=存疑）；⑤**内容指纹**（传了 claimedConclusion 就核验"声称结论 vs run 实际 synthesis/end-state 结论"一致性——防空跑/结论脱节/编造结论，ws8634 借鉴）。另查 run_id 是否与声称一致（不一致=状态被别的 run 覆盖，本轮不可信）与 superseded_run（非空=init 覆盖过别人进度，多 agent 共用状态文件，须 per-run 隔离 PONDER_DATA_DIR）。verdict=PASS 才算真跑完；FAIL/无法核验 → 打回重跑，不许当"已深度思考"。',
+      'ponder 真实性核验器（防"声称跑完十阶段但实际乱序/缺阶段/无产出"——**成员汇报"ponder 已跑完"时必须用它校验，不许听自报**）：读取该 run 的 step-guard 状态 + 项目阶段产出，五查：①**完整性**（十阶段 interview→shensi→divergence→bagua→plans→converge→score→simulate→debate→synthesis 是否全部记录，缺哪些）；②**顺序**（优先级：state.sequence 显式记录 > ponder 插件 per-run 目录的 completed 顺序——插件 step-guard 的 before 闸强制前置阶段全完成才放行、after 逐阶段 push，故 push 序即真实执行序；旧 bash 全局格式且无 sequence = 顺序无法核验）；③**子 agent 数**（各阶段是否达下限：bagua≥8/plans≥5/score≥3/simulate≥3/debate≥3）；④**产出证据**（给了 evidenceDir 就逐阶段查产出文件是否真落盘——记录完成却无产出=存疑）；⑤**内容指纹**（传了 claimedConclusion 就核验"声称结论 vs run 实际 synthesis/end-state 结论"一致性——防空跑/结论脱节/编造结论，ws8634 借鉴）。另查 run_id 是否与声称一致（不一致=状态被别的 run 覆盖，本轮不可信）与 superseded_run（非空=init 覆盖过别人进度，多 agent 共用状态文件，须 per-run 隔离 PONDER_DATA_DIR）。verdict=PASS 才算真跑完；FAIL/无法核验 → 打回重跑，不许当"已深度思考"。',
     parameters: {
       type: 'object',
       properties: {
@@ -546,6 +542,9 @@ export const REVIEW_TOOLS = [
           totalCount: { type: 'number' },
           missing: { type: 'array', items: { type: 'string' }, description: '未执行的阶段' },
           orderVerifiable: { type: 'boolean', description: '顺序是否可核验（无 sequence 记录=不可核验）' },
+          orderSource: { type: 'string', description: '顺序依据：sequence（旧格式显式记录）/ completed-order(plugin)（插件 run 按 before 闸+push 序）/ 空（不可核验）' },
+          dataDir: { type: 'string', description: '实际核验的数据目录（插件 run 目录 / 显式传入 / 全局）' },
+          pluginRunDir: { type: 'boolean', description: '数据目录是否为 ponder 插件 per-run 目录（决定能否用 completed 顺序核验）' },
           orderViolations: { type: 'array', items: { type: 'string' }, description: '顺序违规明细' },
           agentShortfalls: { type: 'array', items: { type: 'string' }, description: '子 agent 数不足的阶段' },
           evidenceMissing: { type: 'array', items: { type: 'string' }, description: '记录完成但无产出文件的阶段' },
@@ -559,7 +558,7 @@ export const REVIEW_TOOLS = [
       render: (r) =>
         `【ponder 核验 · ${r.runId ?? '当前状态'} → ${r.verdict}】\n`
         + `完成 ${r.completedCount ?? '?'}/${r.totalCount ?? 10} 阶段${r.missing?.length ? `（缺：${r.missing.join('、')}）` : ''}\n`
-        + `顺序：${r.orderVerifiable ? (r.orderViolations?.length ? '⚠️ 违规 ' + r.orderViolations.join('；') : '✅ 按序') : '⚠️ 无顺序记录，无法核验'}\n`
+        + `顺序：${r.orderVerifiable ? (r.orderViolations?.length ? '⚠️ 违规 ' + r.orderViolations.join('；') : '✅ 按序') + `（依据 ${r.orderSource || '?'}）` : '⚠️ 无顺序记录，无法核验'}\n`
         + `${r.agentShortfalls?.length ? '子 agent 不足：' + r.agentShortfalls.join('；') + '\n' : ''}`
         + `${r.evidenceMissing?.length ? '产出缺失：' + r.evidenceMissing.join('；') + '\n' : ''}`
         + `问题：${(r.issues ?? []).join(' | ') || '无'}\n处置：${r.action ?? ''}`,
@@ -584,7 +583,39 @@ export const REVIEW_TOOLS = [
 
       const claimed = String(args.runId ?? '').trim() || null
       const home = os.homedir ? os.homedir() : '/root'
-      const dataDir = String(args.dataDir ?? '').trim() || path.join(home, '.dsh/data/ponder')
+      const dshHome = String(process.env.DSH_HOME || '').trim() || path.join(home, '.dsh')
+      // v0.16.3：ponder 已是 DSH 插件，run 状态在 <dshHome>/data/ponder/runs/<runId>/step-guard.json
+      //   （插件 per-run 隔离；全局 <dshHome>/data/ponder/step-guard.json 是旧 bash 形态/最近一次）。
+      // 解析优先级：args.dataDir > runId 对应插件 run 目录 > 插件 runs 索引最近一次 > 全局目录。
+      const pluginRunsRoot = path.join(dshHome, 'data', 'ponder', 'runs')
+      const resolveRunDir = (id) => {
+        if (!id) return null
+        const d = path.join(pluginRunsRoot, String(id).replace(/[/\\]/g, '_'))
+        try { return fs.existsSync(path.join(d, 'step-guard.json')) ? d : null } catch { return null }
+      }
+      const latestPluginRun = () => {
+        try {
+          const idx = JSON.parse(fs.readFileSync(path.join(pluginRunsRoot, 'index.json'), 'utf8'))
+          const runs = Array.isArray(idx && idx.runs) ? idx.runs : []
+          if (!runs.length) return null
+          const newest = [...runs].sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')))[0]
+          return newest && newest.runId ? resolveRunDir(newest.runId) : null
+        } catch { return null }
+      }
+      const explicitDataDir = String(args.dataDir ?? '').trim()
+      const dataDir = explicitDataDir
+        || (claimed ? resolveRunDir(claimed) : null)
+        || latestPluginRun()
+        || path.join(dshHome, 'data/ponder')
+      // 是否真的是插件 per-run 目录（顺序口径只能为它放宽）：
+      //   路径必须落在 <dshHome>/data/ponder/runs/ 之下，且目录名 == runId。
+      const isPluginRunDir = (() => {
+        try {
+          const rel = path.relative(pluginRunsRoot, dataDir)
+          if (!rel || path.isAbsolute(rel) || rel.startsWith('..')) return false
+          return rel.split(/[/\\]/).length >= 1
+        } catch { return false }
+      })()
       const evidenceDir = String(args.evidenceDir ?? '').trim() || null
 
       // 读状态文件（新命名 step-guard.cjson，兼容旧 step-guard.json）
@@ -619,6 +650,9 @@ export const REVIEW_TOOLS = [
           totalCount: STEPS.length,
           missing: STEPS,
           orderVerifiable: false,
+          orderSource: '',
+          dataDir,
+          pluginRunDir: isPluginRunDir,
           orderViolations: [],
           agentShortfalls: [],
           evidenceMissing: [],
@@ -638,7 +672,16 @@ export const REVIEW_TOOLS = [
       const missing = STEPS.filter((s) => !completed.includes(s))
       if (missing.length > 0) issues.push(`缺 ${missing.length} 个阶段未执行：${missing.map((s) => `${LABELS[s]}(${s})`).join('、')}`)
 
-      const seq = Array.isArray(state.sequence) ? state.sequence : null
+      let seq = Array.isArray(state.sequence) ? state.sequence : null
+      let orderSource = seq ? 'sequence' : ''
+      // v0.16.3：插件版 step-guard 不写 sequence，但 before 闸强制"前置阶段全部完成"才放行，
+      //   after 逐阶段 push 到 completed → completed 的先后就是真实执行序（乱序物理不可能）。
+      //   仅当 state 来自插件 run 目录时才采用该口径；旧 bash 形态无 sequence 仍判不可核验（保真）。
+      if (!seq && state.run_id && isPluginRunDir) {
+        const completedArr = Array.isArray(state.completed) ? state.completed : []
+        seq = completedArr.map((step, i) => ({ step, order: i + 1 }))
+        orderSource = 'completed-order(plugin)'
+      }
       const orderViolations = []
       if (seq) {
         let lastIdx = -1
@@ -762,6 +805,9 @@ export const REVIEW_TOOLS = [
         totalCount: STEPS.length,
         missing,
         orderVerifiable: !!seq,
+        orderSource,
+        dataDir,
+        pluginRunDir: isPluginRunDir,
         orderViolations,
         agentShortfalls,
         evidenceMissing,

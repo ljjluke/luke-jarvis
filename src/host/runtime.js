@@ -19,25 +19,87 @@ const _require = createRequire(import.meta.url)
  */
 export function resolvePonderDir(pkgRoot) {
   // v0.16.0：jarvis **不再自带 ponder**（内嵌副本已删）。思考器只认外部 provider：
-  //   ① PONDER_SKILL_DIR（显式）② ~/.dsh/skills/ponder（外部安装，本部署主路径）。
-  //   将来 ponder 改为插件安装时：设 PONDER_PROVIDER=plugin，这里走插件解析分支（主体代码不动）。
+  //   ① PONDER_SKILL_DIR（显式）② ~/.dsh/skills/ponder（skill 形态）③ DSH 插件形态（ponder-skill）。
+  // v0.16.3：ponder 已适配为 DSH 插件。插件形态**没有 ~/.dsh/skills/ponder 目录**，其包内
+  //   skills/ponder/ 只有 SKILL.md+scripts+resources（无 stages/，脚本名 step-guard.js）。
+  //   探测顺序：显式 env > skill 目录 > 插件包目录；plugin 优先于 skill 仅当 env 显式指定。
   try {
     const fs = _require('node:fs')
     const path = _require('node:path')
     const os = _require('node:os')
-    const provider = String(process.env.PONDER_PROVIDER || 'skill')
-    const candidates = []
-    const envDir = String(process.env.PONDER_SKILL_DIR || '').trim()
-    if (envDir) candidates.push({ dir: envDir, source: 'env' })
     const dshHome = String(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'))
-    candidates.push({ dir: path.join(dshHome, 'skills', 'ponder'), source: 'external' })
-    // ⚠️ 不再 pkgRoot 兜底（v0.16.0 已删包内 ponder 副本）。pkgRoot 参数保留仅为兼容签名。
-    void pkgRoot
-    for (const c of candidates) {
-      if (c.dir && fs.existsSync(c.dir)) return { dir: c.dir, source: c.source, provider }
+    const envProvider = String(process.env.PONDER_PROVIDER || '').trim()
+    const envDir = String(process.env.PONDER_SKILL_DIR || '').trim()
+    if (envDir && fs.existsSync(envDir)) {
+      return { dir: envDir, source: 'env', provider: envProvider || providerOfDir(envDir) }
     }
+    if (envProvider === 'plugin' || (!envProvider && pluginLikelyInstallable())) {
+      const pdir = resolvePonderPluginDir(dshHome)
+      if (pdir) return { dir: pdir, source: 'plugin', provider: 'plugin' }
+    }
+    const skillDir = path.join(dshHome, 'skills', 'ponder')
+    if (fs.existsSync(skillDir)) return { dir: skillDir, source: 'external', provider: providerOfDir(skillDir) }
+    // 最后再试插件（未设 env、skill 也没装时）
+    const pdir = resolvePonderPluginDir(dshHome)
+    if (pdir) return { dir: pdir, source: 'plugin', provider: 'plugin' }
+    void pkgRoot
   } catch { /* 解析失败 */ }
   return null
+}
+/** 按目录形态判断 provider（不猜路径名，看实际文件）：
+ *   插件形态：scripts/step-guard.js（且无 stages/ 提示文件）
+ *   skill 形态：scripts/step-guard.cjs 或 stages/*.json
+ * 传入目录本身可能是插件包根（含 skills/ponder）——先下探一层再判。 */
+function providerOfDir(dir) {
+  try {
+    const path = _require('node:path')
+    const fs = _require('node:fs')
+    let base = String(dir || '')
+    if (!fs.existsSync(path.join(base, 'scripts')) && fs.existsSync(path.join(base, 'skills', 'ponder', 'scripts'))) {
+      base = path.join(base, 'skills', 'ponder')
+    }
+    if (fs.existsSync(path.join(base, 'scripts', 'step-guard.js'))) return 'plugin'
+    if (fs.existsSync(path.join(base, 'scripts', 'step-guard.cjs'))) return 'skill'
+    if (fs.existsSync(path.join(base, 'stages'))) return 'skill'
+  } catch { /* 判断失败按 skill */ }
+  return 'skill'
+}
+/**
+ * 解析已安装的 ponder-skill 插件包目录（返回其内 skills/ponder 绝对路径或 null）。
+ * 探测：① 各 DSH profile 的 node_modules/ponder-skill（DSH 实际装配位置）
+ *       ② PONDER_PLUGIN_DIR 显式覆盖（调试用）。
+ */
+export function resolvePonderPluginDir(dshHome) {
+  try {
+    const fs = _require('node:fs')
+    const path = _require('node:path')
+    const os = _require('node:os')
+    const explicit = String(process.env.PONDER_PLUGIN_DIR || '').trim()
+    const bases = []
+    if (explicit) bases.push(explicit)
+    const profiles = path.join(String(dshHome || path.join(os.homedir(), '.dsh')), 'profiles')
+    try {
+      for (const name of fs.readdirSync(profiles)) {
+        if (name === 'node_modules' || name.startsWith('.')) continue
+        bases.push(path.join(profiles, name, 'node_modules', 'ponder-skill'))
+      }
+    } catch { /* 无 profiles */ }
+    for (const base of bases) {
+      const candidates = [path.join(base, 'skills', 'ponder'), base]
+      for (const c of candidates) {
+        try {
+          if (fs.existsSync(path.join(c, 'SKILL.md')) && fs.existsSync(path.join(c, 'scripts'))) return c
+        } catch { /* 下一个 */ }
+      }
+    }
+  } catch { /* 探测失败 */ }
+  return null
+}
+/** 是否存在任何可用的 ponder 实现（skill 目录或插件包）。 */
+function pluginLikelyInstallable() {
+  try {
+    return resolvePonderPluginDir(String(process.env.DSH_HOME || '').trim() || undefined) !== null
+  } catch { return false }
 }
 
 /**
@@ -71,15 +133,34 @@ export function thinkNodeKind(ticket, stage) {
  * 返回 { ok, stages, hasStepGuard, dir, reason }。
  */
 export function ponderContractOk(dir) {
-  const out = { ok: false, stages: 0, hasStepGuard: false, dir: String(dir || ''), reason: '' }
+  const out = { ok: false, stages: 0, hasStepGuard: false, provider: 'unknown', dir: String(dir || ''), reason: '' }
   if (!dir) { out.reason = 'ponder 目录为空（未解析到外部 ponder）'; return out }
   try {
     const fs = _require('node:fs')
     const path = _require('node:path')
-    out.hasStepGuard = fs.existsSync(path.join(dir, 'scripts', 'step-guard.cjs'))
+    // v0.16.3：两种实现形态都要能通过契约自检
+    //   · skill 形态：dir/stages/*.json(≥9) + dir/scripts/step-guard.cjs
+    //   · 插件形态：dir = <pkg>/skills/ponder，只有 SKILL.md + scripts/step-guard.js + resources/
+    //     （十阶段顺序由 step-guard.js 导出 STEPS 硬编码作为单一真源，没有 stages/ 提示文件）
+    out.provider = providerOfDir(dir)
+    const guardJs = fs.existsSync(path.join(dir, 'scripts', 'step-guard.js'))
+    const guardCjs = fs.existsSync(path.join(dir, 'scripts', 'step-guard.cjs'))
+    out.hasStepGuard = guardJs || guardCjs
     try {
       out.stages = fs.readdirSync(path.join(dir, 'stages')).filter((f) => String(f).endsWith('.json')).length
     } catch { out.stages = 0 }
+    if (out.provider === 'plugin') {
+      // 插件形态：SKILL.md + step-guard.js + 十阶段常量可加载 即视为契约完整
+      let stepsOk = false
+      try {
+        const stepsSrc = fs.readFileSync(path.join(dir, 'scripts', 'step-guard.js'), 'utf8')
+        stepsOk = (stepsSrc.match(/var STEPS = \[(.*?)\]/) || stepsSrc.match(/const STEPS = \[(.*?)\]/) || [])
+          .slice(1, 2).join('').split(',').filter((x) => x.trim()).length === 10
+      } catch { stepsOk = false }
+      out.ok = fs.existsSync(path.join(dir, 'SKILL.md')) && out.hasStepGuard && stepsOk
+      if (!out.ok) out.reason = '插件形态 ponder 契约不完整（需 SKILL.md + scripts/step-guard.js + 十阶段定义）'
+      return out
+    }
     out.ok = out.stages >= 9 && out.hasStepGuard
     if (!out.ok) {
       if (out.stages < 9) out.reason = `stages/ 只有 ${out.stages} 个 *.json（契约要求 ≥9）`

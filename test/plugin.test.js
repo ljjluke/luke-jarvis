@@ -468,11 +468,11 @@ test('非 CEO 角色卡含「我的职责/依赖/升级」→ 通过', () => {
 test('jarvis_think_deep：medium 也引导加载 ponder 满血十阶段（不阉割，非轻量七段）', async () => {
   const def = TOOLS.find((t) => t.name === 'jarvis_think_deep')
   const r = await def.execute({ question: '拼团要 2 人还是 3 人成团？', roleCard: '身份定位：产品增长负责人。', stakes: 'medium' })
-  assert.ok(r.ponderGuide.includes('加载 ponder'), 'medium 也须引导加载 ponder（满血）')
+  assert.ok(r.ponderGuide.includes('ponder_start'), 'medium 也须引导用 ponder 插件（ponder_start 开局）')
   const stages = ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']
   assert.ok(stages.every((s) => r.ponderGuide.includes(s)), '十阶段全含（不阉割）')
-  assert.ok(r.ponderGuide.includes('不得跳过任何阶段'), '禁止跳阶段/轻量替代')
-  assert.ok(r.ponderGuide.includes('run_id'), 'run_id 溯源')
+  assert.ok(r.ponderGuide.includes('不得乱序'), '禁止乱序/轻量替代')
+  assert.ok(r.ponderGuide.includes('runId'), 'runId 溯源')
   assert.ok(r.ponderGuide.includes('skipReason'), 'skip 显式声明')
 })
 
@@ -494,17 +494,17 @@ test('jarvis_think_deep：medium/low 卡方法论注入（howText）→ A/B pond
 test('jarvis_think_deep：stakes=high 引导加载 ponder 十阶段（B13 接入，含角色卡注入画像+衔接契约+skip 显式声明）', async () => {
   const def = TOOLS.find((t) => t.name === 'jarvis_think_deep')
   const r = await def.execute({ question: '是否接入第三方支付？', roleCard: '身份定位：风控负责人。', stakes: 'high' })
-  assert.ok(r.ponderGuide.includes('加载 ponder'), 'high 必须引导加载 ponder 技能')
+  assert.ok(r.ponderGuide.includes('ponder_start'), 'high 必须引导用 ponder 插件')
   assert.ok(r.ponderGuide.includes('人物视角'), '角色卡六段式注入 ponder 画像')
   assert.ok(r.ponderGuide.includes('roleCard'), '角色卡全文作为画像源')
   const stages = ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']
   assert.ok(stages.every((s) => r.ponderGuide.includes(s)), '十阶段全含')
   assert.ok(r.ponderGuide.includes('counter←'), '衔接契约 counter 映射')
-  assert.ok(r.ponderGuide.includes('run_id'), 'run_id 溯源防贴标签')
+  assert.ok(r.ponderGuide.includes('runId'), 'runId 溯源防贴标签')
   assert.ok(r.ponderGuide.includes('skipReason'), '跳过 ponder 必须显式声明 skipReason')
   assert.ok(r.ponderGuide.includes('可谬自评'), '高赌注可谬自评经 ponder synthesis 保留')
-  assert.ok(r.ponderGuide.includes('PONDER_DATA_DIR'), 'FIX-1a：per-run 隔离（PONDER_DATA_DIR 独立数据目录）')
-  assert.ok(r.ponderGuide.includes('ponder-runs'), 'FIX-1a：run 目录映射 .jarvis/ponder-runs/<run_id>/')
+  assert.ok(r.ponderGuide.includes('dataDir'), 'per-run 隔离（ponder_start 返回 dataDir，插件自动隔离到 data/ponder/runs/<runId>/）')
+  assert.ok(r.ponderGuide.includes('ponder_verify'), '交活前 ponder_verify 自检')
 })
 
 // ── 智能路由：难度决定 ponder 深度（easy 免 ponder / standard 框架精简 / complex 满血）──
@@ -1743,25 +1743,29 @@ test('jarvis_member_brief：生成含 ponder 十阶段执行路径的成员须�
   for (const s of ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']) {
     assert.ok(r.brief.includes(s), `须知应含阶段 ${s}`)
   }
-  // skill-free 执行路径（成员常无 skill 工具）
-  assert.ok(/step-guard\.cjs init/.test(r.brief), '须知应给 bash 直跑路径: step-guard init')
-  assert.ok(/step-guard\.cjs verify/.test(r.brief), '须知应含提交前 verify 自检')
-  assert.ok(/PONDER_DATA_DIR/.test(r.brief), '须知应含 per-run 隔离数据目录')
+  // 插件工具执行路径（ponder 已适配为 DSH 插件）
+  assert.ok(/ponder_start/.test(r.brief), '须知应给 ponder_start 开局（插件工具）')
+  assert.ok(/ponder_verify/.test(r.brief), '须知应含提交前 ponder_verify 自检')
+  assert.ok(/dataDir/.test(r.brief), '须知应说明 dataDir（插件自动 per-run 隔离）')
+  // 降级路径仍需交代（插件未挂载时）
+  assert.ok(/step-guard\.js/.test(r.brief), '须知应交代无 ponder_* 工具时退回 bash step-guard.js')
   // 协议要点
   assert.ok(/jarvis_board|黑板/.test(r.brief), '须知应含黑板要求')
   assert.ok(/jarvis_escalate|三件套/.test(r.brief), '须知应含问题上行')
-  // 回报格式：run_id 必带（供核验）
-  assert.ok(/run_id/.test(r.brief), '须知应要求回报 run_id')
+  // 回报格式：runId 必带（供核验）
+  assert.ok(/runId/.test(r.brief), '须知应要求回报 runId')
   assert.ok(r.sendsBack.some((s) => /runId/.test(s)), 'sendsBack 应含 runId')
   // 注入的任务
   assert.ok(r.brief.includes('T4 专家寻访'), '须知应带上本次任务')
 })
 
-test('jarvis_member_brief：无 skill 工具也能跑（不给成员留"没工具所以没ponder"的借口）', async () => {
+test('jarvis_member_brief：无 ponder_* 工具时也给出降级脚本路径（不留"没工具所以没ponder"的借口）', async () => {
   const def = TOOLS.find((t) => t.name === 'jarvis_member_brief')
   const r = await def.execute({ roleName: '数据接入与范式化专家', ponderDir: '/opt/skills/ponder' })
-  assert.ok(r.brief.includes('/opt/skills/ponder/scripts/step-guard.cjs'), '须知应使用传入的 ponderDir 给出绝对路径')
-  assert.ok(/没有 skill 工具也能跑/.test(r.brief), '须知应明确声明无 skill 工具时的替代路径')
+  // 插件形态脚本名是 step-guard.js（旧 skill 形态才是 .cjs）——传显式 ponderDir 时按契约形态选脚本
+  assert.ok(/step-guard\.(js|cjs)/.test(r.brief), '须知应给出降级脚本绝对路径（step-guard.js/.cjs）')
+  assert.ok(/只有插件未挂载|没有 ponder_\* 工具|无 ponder_\* 工具/.test(r.brief), '须知应明确声明无 ponder_* 工具时的降级路径')
+  assert.ok(/ponder_start/.test(r.brief), '主路径必须是 ponder_* 插件工具')
 })
 
 // ── 提问硬闸（lyj 教训：用户给了 6 条详细需求，团队 0 次提问直接勘察/蒸馏/建队/派活，
@@ -2091,7 +2095,8 @@ test('jarvis_member_brief：输出 executionPrompt 版（add_member 注入成员
   assert.ok(r.executionPrompt, '应输出 executionPrompt（供 add_member 注入）')
   assert.ok(r.executionPrompt.includes('ponder 十阶段'), 'executionPrompt 介绍 ponder 资源')
   assert.ok(r.executionPrompt.includes('interview') && r.executionPrompt.includes('synthesis'), '含十阶段顺序')
-  assert.ok(r.executionPrompt.includes('run_id'), '含 run_id 回报')
+  assert.ok(r.executionPrompt.includes('runId'), '含 runId 回报')
+  assert.ok(r.executionPrompt.includes('ponder_start'), '插件工具开局（ponder_start）')
   assert.ok(r.executionPrompt.includes('黑板即真相'), '含黑板协议')
   assert.ok(r.executionPrompt.includes('问题上行'), '含问题上行')
   assert.ok(r.executionPrompt.includes('卡住限时上报'), '含卡住上报')
@@ -6005,4 +6010,62 @@ test('派活处必须按岗位选预设（pickMemberPreset），不能写死 jar
   const src = fs.readFileSync(new URL('../src/host/adapters/dsh-executor.js', import.meta.url), 'utf8')
   assert.ok(/pickMemberPreset\(/.test(src), '派活必须调 pickMemberPreset 按岗位选预设')
   assert.ok(!/process\.env\.JARVIS_MEMBER_PRESET \|\| 'jarvis-org'/.test(src), '不应再写死 JARVIS_MEMBER_PRESET || jarvis-org（应走 pickMemberPreset）')
+})
+
+// ── v0.16.3：ponder 插件化（provider 解析 + 核验器兼容插件 run 目录）──
+test('ponder provider：插件形态可解析且契约自检通过，skill 形态仍认 stages', async () => {
+  const rt = await import('../src/host/runtime.js')
+  const res = rt.resolvePonderDir(new URL('..', import.meta.url).pathname)
+  // 本机装的是插件；未安装环境（CI）允许为 null，但一旦解析到就必须 provider 正确
+  if (res) {
+    assert.equal(typeof res.provider, 'string', '必须带 provider')
+    const c = rt.ponderContractOk(res.dir)
+    if (res.provider === 'plugin') {
+      assert.ok(c.ok, '插件形态契约必须通过：' + c.reason)
+      assert.equal(c.provider, 'plugin', '契约自检也要认插件形态')
+    }
+  }
+})
+test('jarvis_ponder_check：插件 run 目录用 completed 顺序核验；旧格式无 sequence 仍判不可核验', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const { REVIEW_TOOLS } = await import('../src/host/tools/review.js')
+  const t = REVIEW_TOOLS.find((x) => x.name === 'jarvis_ponder_check')
+  const STEPS = ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']
+  const agents = { bagua: 8, plans: 5, score: 3, simulate: 3, debate: 3 }
+  const dshHome = path.join(os.tmpdir(), 'jarvis-test-dsh-' + process.pid)
+  const prevDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dshHome // 核验器按 DSH_HOME 解析插件 runs 目录
+  const runsRoot = path.join(dshHome, 'data', 'ponder', 'runs')
+  const mk = (id, extra) => {
+    const d = path.join(runsRoot, id)
+    fs.mkdirSync(d, { recursive: true })
+    fs.writeFileSync(path.join(d, 'step-guard.json'), JSON.stringify({ run_id: id, question: 'q', completed: STEPS, agents, certainties: {}, started_at: 'x', ...extra }, null, 2))
+    return d
+  }
+  const exec = { agent: { session: { header: { cwd: os.tmpdir() } } } }
+  // 插件 run：无 sequence，但 before 闸保证 push 序即执行序 → 可核验且 PASS
+  const okDir = mk('p_test_ok', {})
+  const r1 = await t.execute({ runId: 'p_test_ok', dataDir: okDir }, exec, { get: () => undefined })
+  assert.equal(r1.pluginRunDir, true, '必须识别为插件 run 目录')
+  assert.equal(r1.orderVerifiable, true, '插件 run 顺序必须可核验')
+  assert.equal(r1.orderSource, 'completed-order(plugin)')
+  assert.equal(r1.orderViolations.length, 0)
+  // 乱序：completed 顺序错 → FAIL（不能因为无 sequence 就放过）
+  const badDir = mk('p_test_bad', { completed: ['shensi', 'interview', ...STEPS.slice(2)] })
+  const r2 = await t.execute({ runId: 'p_test_bad', dataDir: badDir }, exec, { get: () => undefined })
+  assert.equal(r2.verdict, 'FAIL', '乱序必须 FAIL')
+  assert.ok(r2.orderViolations.length > 0, '要指出顺序违规')
+  // 旧格式目录（不在插件 runs 下、无 sequence）→ 顺序不可核验（不放宽）
+  const oldDir = path.join(os.tmpdir(), 'jarvis-test-old-' + process.pid)
+  fs.mkdirSync(oldDir, { recursive: true })
+  fs.writeFileSync(path.join(oldDir, 'step-guard.json'), JSON.stringify({ run_id: 'old_1', question: 'q', completed: STEPS, agents, certainties: {}, started_at: 'x' }, null, 2))
+  const r3 = await t.execute({ runId: 'old_1', dataDir: oldDir }, exec, { get: () => undefined })
+  assert.equal(r3.pluginRunDir, false, '非插件目录不能被识别为插件 run')
+  assert.equal(r3.orderVerifiable, false, '旧格式无 sequence 必须判顺序不可核验')
+  if (prevDshHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = prevDshHome
+  fs.rmSync(dshHome, { recursive: true, force: true })
+  fs.rmSync(oldDir, { recursive: true, force: true })
 })

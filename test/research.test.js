@@ -94,6 +94,6 @@ test('执行器 memberBrief 确实按档位注入（纪律随档位进入简报�
 test('外部查证纪律不破坏既有的 ponder/阶段/卡点三条要求', () => {
   const g = tierGuidance(PONDER_TIER.STANDARD)
   assert.ok(TIER_MARK.test(g), '档位标记仍应存在')
-  assert.ok(/PONDER_SOLO/.test(g), 'ponder 指引仍在')
+  assert.ok(/ponder_start/.test(g), 'ponder 指引仍在（插件工具口径）')
   assert.ok(/外部查证/.test(g), '外部查证纪律也在')
 })
