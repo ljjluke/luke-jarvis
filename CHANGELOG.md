@@ -6,6 +6,42 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.29] - 2026-12-02
+
+### ponder 从「提示词保证」改为「代码闸保证」（用户定调：不要提示词编排，要代码依据）
+
+审计真实链路后确认：此前"保证成员思考时用 ponder" = 提示词（brief 注入）+ 仅一个 close 闸。三处代码缺陷：
+
+**缺陷① 档位从未写入任务单**
+- `jarvis_dispatch_task` 调 `jarvis_ticket(open)` 时 **ticketArgs 不含 route/stakes** → 任务单 `meta.route` 永远为空
+  → `ponderTierOf` 永远返回缺省 standard → easy 豁免 / complex 满血**全部失效**。
+- 修：dispatch 透传 route/stakes 进 ticket meta；dispatch 参数补 route 说明。
+
+**缺陷② 交活(ready)无代码闸**
+- `report(state=ready)` 直接把单标 completed，**完全不查 ponder**；ponder 只在 close 逐单核（可能几天后甚至永不触发）。
+  成员可以在 execute 期裸干、报 ready、一直拖到收口才被拦。
+- 修：report **ready 时、进 engine.report 之前**（用 engine.view 先取单，只读不改状态）做代码闸：
+  · 档位要求 ponder（非 easy-direct）且 `.jarvis/docs/ponder-verify/` 无该 ticketId 的 PASS 记录 → **ok:false 拦下，单仍在办可重报**；
+  · 豁免：meta.route=easy-direct，或 summary 带 `skipReason: <原因>`（ponder 技能确实不可用，留痕等 captain 裁定）。
+  · 关键：闸必须在 engine.report **之前**——否则单已标 completed，拦了也无法重报（首版放错位置，已验证并修正）。
+- 新增 `ponderPassedForTicket(fsSvc, projectDir, path, ticketId)`（audit.js）：单 ticket 的 PASS 记录查询，taskId 归一比较；
+  fsSvc 缺失时回退 node:fs 直读（保证无 ctx/测试环境也能查）。
+
+**缺陷③（未新增闸，说明原因）**
+- execute 阶段不额外加 ponder 强制：成员可能还在干，过早拦=误伤；"ready 闸 + close 闸"双闸已覆盖"交活必须真思考"。
+
+验证：
+- 三场景实测：standard 无 PASS → 拦（单未结束）；补 PASS → 放行（completed）；easy-direct → 豁免放行；
+- 全量 687/687（core.test.js 的 open/report 测试已适配新语义：断言「无 PASS 被拦 / 补 PASS 放行 / skipReason 放行」）；
+- deliver 模块加载正常、doctor FAIL=0。
+
+**现在 ponder 的保证链（代码为准）**
+1. 档位判定：`ponderTierOf(ticket)` 读 **ticket.meta.route/stakes**（代码，dispatch 写入）；
+2. 交活强制：`report(ready)` → `ponderPassedForTicket` 无 PASS=拦（代码）；
+3. 收口强制：`checkPonderVerify` 逐单核 PASS（代码，既有）；
+4. 谎报识别：SOLO 却报达标并行数=FAIL（代码，v0.15.25）。
+提示词（brief）只剩「告知怎么跑」，不再是唯一保证。
+
 ## [0.15.28] - 2026-12-02
 
 ### ponder 解耦：jarvis 只定义契约，强制依赖外部 ponder 实现

@@ -18,7 +18,8 @@ import { TEAM_TOOLS, jarvisFlowGuard } from '../gates/flow.js'
 import { meetingGaps } from '../state/meetings.js'
 import { appendEvent } from '../state/events.js'
 import { harvestFromReport } from '../state/mind.js'
-import { auditCaptainOwnedTasks, auditStaleTasks, checkTalentPreconditions, checkPonderVerify, checkMemberPerf, checkMemberDeliverables, checkCoverageGate, hasGlob, _dropMissing } from '../gates/audit.js'
+import { auditCaptainOwnedTasks, auditStaleTasks, checkTalentPreconditions, checkPonderVerify, checkMemberPerf, checkMemberDeliverables, checkCoverageGate, hasGlob, _dropMissing, ponderPassedForTicket } from '../gates/audit.js'
+import { ponderTierOf, tierRequiresPonder } from '../protocol/deliberation.js'
 import { boardFilePath, readBoardItems, writeBoardItems, nextBoardId } from '../state/board.js'
 import { companyStateFile, readCompanyState, writeCompanyState, syncCompanyState } from '../state/company.js'
 import { PIXOFFICE_ACTOR_IDS, PIXOFFICE_EVENT_KINDS, PIXOFFICE_COMMANDS, PIXOFFICE_LIMITS, normalizeEventKind, buildPixOfficeFrame, validatePixOfficeFrame, sseFrameString, relaySeqDecision, frameHash, validatePixOfficeCommand } from '../pixoffice/index.js'
@@ -1290,18 +1291,43 @@ export const DELIVER_TOOLS = [
           return { ok: true, action, proposal: rec, verdict: `已驳回提案 ${pid}（${reason}）——提案人可看 board/纪要了解驳回原因` }
         }
         if (action === 'report') {
+          const st = String(args?.state ?? 'progress').trim()
+          // ── v0.15.29 缺陷②：交活(ready)即查 ponder（代码闸，不靠提示词）──
+          // ⚠️ 必须在 engine.report() **之前**：engine.report 会把 ready 标成 completed，之后拦也改不回来了。
+          // 用 engine.view(ticketId) 先取单（只读），档位要求 ponder 但无 PASS 记录 → 直接拦，不进引擎。
+          // 豁免：① meta.route=easy-direct（免跑档）；② summary 显式 skipReason（ponder 技能确实不可用，留痕等 captain 裁定）。
+          if (st === 'ready') {
+            try {
+              const pre = engine.view(String(args?.ticketId ?? ''))
+              const preTicket = pre && pre.ticket
+              if (preTicket && !preTicket.ended) {
+                const tier = ponderTierOf(preTicket)
+                if (tierRequiresPonder(tier)) {
+                  const passed = await ponderPassedForTicket(getFsService(exec), projectDir, _require('node:path'), preTicket.id)
+                  const sum = String(args?.summary || '')
+                  const skipReason = /skipReason\s*[:=]\s*[^\n]+/.test(sum) && /ponder|技能|不可用|起不|受限/i.test(sum)
+                  if (!passed.passed && !skipReason) {
+                    return {
+                      ok: false, action, ticket: preTicket,
+                      verdict: `⛔ 交活被拒：本单档位=${tier}（要求真跑 ponder 十阶段并留 PASS 核验记录），但 .jarvis/docs/ponder-verify/ 里没有 ${preTicket.id} 的 PASS 记录（交活未写入，单仍在办，补完可再报 ready）。\n`
+                        + `不能把「没做深度思考」当交付。下一步：① 按 brief 真跑 ponder → jarvis_ponder_check(runId, dataDir, taskId="${preTicket.id}", projectDir) 留 PASS 记录 → 再报 ready；\n`
+                        + `② 若 ponder 技能确实不可用（无 step-guard.cjs/stages 不匹配），summary 写 "skipReason: <原因>" 显式降级，captain 裁定后再放行。\n`
+                        + `（插件代码闸，不因任何提示词绕过；档位判定来自任务单 meta.route）`,
+                    }
+                  }
+                }
+              }
+            } catch { /* 闸异常不阻断交活（防死锁） */ }
+          }
           const ticket = engine.report(String(args?.ticketId ?? ''), {
             assignmentId: String(args?.assignmentId ?? '').trim() || undefined,
-            state: String(args?.state ?? 'progress').trim(),
+            state: st,
             summary: String(args?.summary ?? ''),
           })
           const view = engine.view(ticket.id)
           // ── 记忆流水线 ② 巩固门 ───────────────────────────────────────────
           // 任务交回 captain（ready/blocked/failed）时，是本单「值得沉淀」的时刻。
           // 这里不阻塞主流程：只在返回文本里加一条强制提醒 + 记录一次待巩固事件。
-          // （真正的入库由 captain 调 jarvis_mind(action=consolidate) 完成——
-          //   因为只有 captain 知道这单对后续项目意味着什么。）
-          const st = String(args?.state ?? 'progress').trim()
           let gate = ''
           if (['ready', 'blocked', 'failed'].includes(st)) {
             // 第 ④ 层校验：交接时检查 STATUS.md（成员压缩后的唯一恢复锚点）。

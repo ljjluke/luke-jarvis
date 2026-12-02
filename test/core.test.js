@@ -160,9 +160,23 @@ test('jarvis_ticket 工具：普通项目 open/list/report 全程可用并落盘
   assert.equal(listed.ok, true)
   assert.equal(listed.tickets.length, 1)
 
+  // v0.15.29：交活(ready)现在有 ponder 代码闸——standard 档（缺省）无 PASS 记录应被拦。
+  const blockedReady = await def.execute({ action: 'report', projectDir: dir, ticketId: opened2.ticket.id, state: 'ready', summary: '已交付' })
+  assert.equal(blockedReady.ok, false, 'standard 档无 ponder PASS 记录 → ready 应被代码闸拦')
+  assert.match(blockedReady.verdict, /交活被拒|ponder/, '拦截文案应说清 ponder 缺失')
+  assert.ok(!blockedReady.ticket.ended, '被拦时单不应结束（仍可在办）')
+
+  // 补 PASS 核验记录后 → ready 放行
+  fs.mkdirSync(path.join(dir, '.jarvis/docs/ponder-verify'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.jarvis/docs/ponder-verify', opened2.ticket.id + '-run_x.json'), JSON.stringify({ taskId: opened2.ticket.id, verdict: 'PASS' }))
   const ready = await def.execute({ action: 'report', projectDir: dir, ticketId: opened2.ticket.id, state: 'ready', summary: '已交付' })
-  assert.equal(ready.ok, true)
+  assert.equal(ready.ok, true, '补 PASS 后 ready 应放行')
   assert.equal(ready.ticket.ended.outcome, 'completed')
+
+  // 另一条：skipReason 路径（ponder 技能不可用，显式降级放行）
+  const open3 = await def.execute({ action: 'open', projectDir: dir, title: '小改', stage: 'build', role: '研发' })
+  const ready3 = await def.execute({ action: 'report', projectDir: dir, ticketId: open3.ticket.id, state: 'ready', summary: 'skipReason: ponder 技能不可用（stages 不匹配）' })
+  assert.equal(ready3.ok, true, 'summary 带 skipReason 应放行（留痕降级）')
 })
 
 test('jarvis_ticket 工具：插件仓库拒写（STATE_ROOT_CONFLICT，且不建 .jarvis）', async () => {

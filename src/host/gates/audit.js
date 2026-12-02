@@ -8,6 +8,44 @@ import { listNames, readTextSafe, hasTeamJson } from '../runtime.js'
 import { findRoleCard, CARD_SECTION_MARK } from '../state/cards.js'
 import { COORD_TASK_RE, TERMINAL_TASK_STATUS, ACTIVE_TEAM_MAX_AGE_MS, ARCHIVED_TEAM_RE, resolveOwnedTeams } from './ownership.js'
 
+
+/** 单张 ticket 是否已有 PASS 核验记录（v0.15.29 供 report 时即时拦截用）。
+ * 返回 { passed: boolean, records: string[] }。taskId 归一比较（t1 vs ticket-x 两套命名）。 */
+export async function ponderPassedForTicket(fsSvc, projectDir, path, ticketId) {
+  const out = { passed: false, records: [] }
+  if (!ticketId) return out
+  // fsSvc 缺失（无 exec ctx / 测试直调）时回退 node:fs 直读——否则 report 闸会因"查不到"而误拦/误放
+  if (!fsSvc) {
+    try {
+      const fsNative = (await import('node:fs')).default || (await import('node:fs'))
+      fsSvc = { list: async (d) => { try { return fsNative.readdirSync(d) } catch { return null } }, readText: async (p) => { try { return fsNative.readFileSync(p, 'utf8') } catch { return null } } }
+    } catch { return out }
+  }
+  try {
+    const dir = path.join(projectDir, '.jarvis/docs/ponder-verify')
+    const files = (await fsSvc.list(dir)) || []
+    const normId = (x) => String(x || '').trim().toLowerCase().replace(/^ticket-m?/, '').replace(/^task-/, '').replace(/^t\.?/, '')
+    const want = normId(ticketId)
+    for (const f of files) {
+      const n = String(f)
+      if (!n.endsWith('.json')) continue
+      try {
+        const rec = JSON.parse((await readTextSafe(fsSvc, path.join(dir, n))) || '{}')
+        if (String(rec.verdict || '').toUpperCase() !== 'PASS') continue
+        const tid = String(rec.taskId || '')
+        if (!tid) continue
+        const tn = normId(tid)
+        if (tn === want || (want && tn.startsWith(want)) || (tn && want.startsWith(tn))) {
+          out.passed = true
+          out.records.push(n)
+        }
+      } catch { /* 坏记录跳过 */ }
+    }
+  } catch { /* 无目录 */ }
+  return out
+}
+
+
 /** 读 .jarvis/tickets 下所有单（双账本 helper，供 execute 闸用）。坏单跳过。 */
 async function _readTickets(fsSvc, projectDir, path) {
   const out = []

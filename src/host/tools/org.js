@@ -850,6 +850,7 @@ export const ORG_TOOLS = [
       team: { type: 'string', description: '归属标注（可选；仅写入授权依据，执行统一走工作区任务单内核）' },
       taskId: { type: 'string', description: '沿用旧任务编号（可选，仅记录进授权依据）' },
       stakes: { type: 'string', description: '赌注 high/medium/low（默认 medium，影响 ponder 深度说明）' },
+      route: { type: 'string', description: '思考档位（可选）：easy-direct/standard/complex。写进任务单 meta.route，决定收口核验或豁免；不填则按 stakes 推断（high→complex、其余→standard）' },
       dependencies: { type: 'string', description: '依赖说明（可选；写入授权依据，由 captain 按依赖顺序派发）' },
       projectDir: { type: 'string', description: '项目目录（默认当前会话工作区）' },
     },
@@ -963,6 +964,10 @@ export const ORG_TOOLS = [
       role: assignee,
       stage: 'build',
       brief,
+      // v0.15.29 缺陷①：dispatch 必须把思考档位写进任务单 meta —— 否则 ponderTierOf 永远读不到 route
+      // （easy 豁免/complex 满血都失效，所有单只会走缺省 standard）。route 优先，stakes 兜底。
+      ...(args.route ? { route: String(args.route) } : {}),
+      ...(args.stakes ? { stakes: String(args.stakes) } : {}),
       mandate: JSON.stringify({ strength: 'explicit', basis: [body || subject, acceptance ? `验收标准：${acceptance}` : '', depNote, teamNote].filter(Boolean).join('；'), by: 'captain:dispatch_task' }),
     }
     try {
