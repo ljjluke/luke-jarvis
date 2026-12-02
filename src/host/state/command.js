@@ -93,9 +93,13 @@ export function pickAgent(agents, projectDir) {
     .map((a) => ({ agent: a, cwd: String((a && a.session && a.session.header && a.session.header.cwd) || '') }))
     .filter((x) => x.cwd)
   if (!withCwd.length) return null
+  // v0.16.9：**禁止跨工作区回退**。原实现 `sameDir.length ? sameDir : withCwd` 会在目标工作区
+  //   没有活跃会话时借用其它工作区的 agent，随后调用方把 projectDir 覆盖成该 agent 的 cwd，
+  //   导致工具把文件写到错误的工作区（实证：dba 的调用落盘到了 /opt/work/other）。
+  //   没有匹配就返回 null，由调用方明确报错——宁可让用户开一个会话，也不静默写错地方。
   const sameDir = withCwd.filter((x) => x.cwd === projectDir)
-  const pool = sameDir.length ? sameDir : withCwd
-  return pool[pool.length - 1].agent
+  if (!sameDir.length) return null
+  return sameDir[sameDir.length - 1].agent
 }
 
 export function sessionFacts(agents) {

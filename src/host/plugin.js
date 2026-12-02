@@ -1154,9 +1154,17 @@ export function apply(ctx, config) {
               } catch { agent = null }
               // 工作区以绑定的 agent 的 cwd 为准：工具按该 cwd 落盘，闸也按该会话判定，
               // 不能出现"闸判 A 工作区、文件写 B 工作区"的错位（多会话时必现）。
+              // v0.16.9：但**不允许静默切换**——目标工作区没有活跃会话时明确报错，
+              //   否则请求 workspace=dba 会悄悄写到 other（实证污染）。
               try {
                 const agentCwd = String((agent && agent.session && agent.session.header && agent.session.header.cwd) || '')
-                if (agentCwd && agentCwd !== projectDir) projectDir = agentCwd
+                if (agentCwd && agentCwd !== projectDir) {
+                  return sendJsonLocal(res, 200, {
+                    ok: false, tool,
+                    error: `目标工作区 ${projectDir} 没有活跃会话（当前绑定的会话在 ${agentCwd}）。`
+                      + `为避免把文件写到错误的工作区，本次调用已拒绝。请先在该工作区开一个会话，或带 ?agent=<该工作区的会话id>。`,
+                  })
+                }
               } catch { /* 保持原值 */ }
               const out = await runCommand({
                 ctx,
@@ -1287,10 +1295,19 @@ export function apply(ctx, config) {
                 return sendJsonLocal(res, 200, { ok: false, error: '没有活动会话：先在 DSH 里打开一个会话，界面才能把话投递给它' })
               }
               const wanted = String((body && body.agent) || '')
+              // v0.16.9：不再回退到「任意工作区的会话」——那会把消息投进别的项目（和 command 端点
+              //   跨工作区写文件是同一类污染）。目标工作区没有会话就明确报错。
               const agent = wanted
                 ? list.find((a) => String((a.session && a.session.id) || '') === wanted)
-                : pickAgent(agents, projectDir) || list[list.length - 1]
-              if (!agent) return sendJsonLocal(res, 200, { ok: false, error: `找不到会话：${wanted || '(自动匹配失败)'}` })
+                : pickAgent(agents, projectDir)
+              if (!agent) {
+                return sendJsonLocal(res, 200, {
+                  ok: false,
+                  error: wanted
+                    ? `找不到会话：${wanted}`
+                    : `工作区 ${projectDir || '(未解析)'} 没有活跃会话——请先在该工作区打开一个会话（避免把消息投到其它项目的会话）`,
+                })
+              }
               const out = deliverChat(agent, body && body.text)
               if (out.ok) {
                 try { appendEvent(projectDir || '', 'chat', { sessionId: out.sessionId, chars: out.chars, messageId: out.messageId }) } catch {}

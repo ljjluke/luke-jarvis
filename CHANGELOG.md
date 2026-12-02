@@ -6,6 +6,33 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.9] - 2026-12-02
+### 禁止跨工作区借用会话（实证：dba 工作区的 command 调用落盘到了 other）
+
+**实证经过**（本轮验证时我自己踩到）：在 dba 工作区通过 `/api/jarvis/command` 调 `jarvis_store`：
+请求带 `workspace=/opt/work/dba`，文件却写进了 `/opt/work/other/.jarvis/docs/`。两次，都已手工删除。
+
+**根因两处**：
+
+1. `command.js` 的 `pickAgent(agents, projectDir)`：
+   `const pool = sameDir.length ? sameDir : withCwd` —— 目标工作区**没有**活跃会话时，
+   回退到「所有其它工作区的 agent」。
+2. `plugin.js` 的 command 端点随后把 `projectDir` **静默覆盖**成该 agent 的 cwd
+   （本意是防"闸判 A、文件写 B"，但配合 ① 就变成"静默写到第三个工作区"）。
+
+**为什么危险**：请求方以为在操作 A 工作区，实际文件落在 B；不报错、响应里 `workspace`
+字段也容易忽略。对"测试只能操作某个工作区"这类约束是直接破坏。
+
+修复：
+
+- `pickAgent` 不再跨工作区回退：目标目录没有匹配 agent 时返回 `null`。
+- `/api/jarvis/command`：`projectDir` 与绑定 agent 的 cwd 不一致时**明确拒绝并说明**
+  （"目标工作区 X 没有活跃会话（当前绑定会话在 Y）……请先在该工作区开会话或带 ?agent=…"），
+  不再静默改写路径。
+- 聊天投递端点同样去掉 `|| list[list.length - 1]` 兜底——那会把消息投进其它项目的会话。
+
+验证：706/706 测试通过（新增 2 条：pickAgent 不跨区、端点拒绝 mismatch 的源码契约）。
+
 ## [0.16.8] - 2026-12-02
 ### 修复 0.16.7 引入的致命缺陷：output schema 的 additionalProperties 写成对象 → jarvis 整个插件激活失败
 

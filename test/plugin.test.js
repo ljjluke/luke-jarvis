@@ -6326,3 +6326,23 @@ test('所有 jarvis 工具的 output schema：additionalProperties 必须是布�
   }
   assert.deepStrictEqual(bad, [], 'additionalProperties 只能是 true/false，不能是对象：' + bad.join(', '))
 })
+
+// ── v0.16.9：禁止跨工作区借用会话（实证：dba 的 command 调用落盘到 other）──
+test('pickAgent：目标工作区无会话时返回 null，不得借用其它工作区的 agent', async () => {
+  const { pickAgent } = await import('../src/host/state/command.js')
+  const mk = (id, cwd) => ({ session: { id, header: { cwd } } })
+  const agents = { list: () => [mk('s1', '/opt/work/other'), mk('s2', '/opt/work/aaa')] }
+  // 目标工作区有会话 → 选它
+  assert.equal(pickAgent(agents, '/opt/work/other').session.id, 's1', '应在目标工作区选')
+  // 目标工作区没有 → 返回 null（不跨区借用）
+  assert.equal(pickAgent(agents, '/opt/work/dba'), null, '目标工作区无会话时必须返回 null，不得跨区借用')
+  // 没有任何带 cwd 的会话 → null
+  assert.equal(pickAgent({ list: () => [{ session: { id: 'x', header: {} } }] }, '/opt/work/dba'), null)
+})
+test('command / chat 端点：不得静默跨工作区（源码必须拒绝 mismatch）', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
+  assert.ok(/没有活跃会话（当前绑定的会话在/.test(src), 'command 端点须在 cwd 不一致时明确拒绝')
+  assert.ok(/避免把文件写到错误的工作区/.test(src), '拒绝文案须说明原因')
+  assert.ok(!/\|\| list\[list\.length - 1\]/.test(src), 'chat 端点不得用「任意会话」做兜底')
+})
