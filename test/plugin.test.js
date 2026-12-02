@@ -6376,3 +6376,32 @@ test('command 端点：初始化通道只认 jarvis_store + mode=scaffold（源�
   assert.ok(block.includes("'jarvis_store'") && block.includes("'scaffold'"), '初始化通道必须同时限定工具与 mode：' + block.slice(0, 300))
   assert.ok(/allowNoAgent: isScaffoldInit/.test(src), 'allowNoAgent 必须只跟随初始化通道')
 })
+
+// ── v0.16.11：阶段网关回执可照抄 + 协议硬前置（实证 vuln_manage 跳步）──
+test('阶段网关拒绝文案：必须给出可照抄的命令序列（不只说"补产物"）', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const { computeStage } = await import('../src/host/gates/stage.js')
+  const { jarvisStageGate } = await import('../src/host/gates/stage.js')
+  // 空 jarvis 工作区 → dispatch 必被阶段网关拒
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sgtext-'))
+  fs.mkdirSync(path.join(dir, '.jarvis'), { recursive: true })
+  const exec = { name: 'jarvis_dispatch_task', agent: { session: { id: 's1', header: { cwd: dir } } }, arguments: { projectDir: dir } }
+  try {
+    const r = jarvisStageGate(exec)
+    assert.equal(typeof r, 'string', '空工作区派活必须被拒')
+    assert.ok(/jarvis_store\(mode="save", itemType="doc"/.test(r), '必须给出写需求规格的具体命令：' + r.slice(0, 300))
+    assert.ok(/jarvis_flowguard\(step="clarify"\)/.test(r), '必须给出 flowguard 命令')
+    assert.ok(/jarvis_flowguard\(step="build"\)/.test(r), '必须指出 build 闸')
+    assert.ok(/按顺序照抄执行/.test(r), '必须有可照抄的执行清单')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+test('协议开头必须钉死「派活前四件产物」（防模型跳过需求规格直接派活）', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('../src/host/protocol/index.js', import.meta.url), 'utf8')
+  const head = src.slice(0, src.indexOf('使用 jarvis 时必须按以下流水线推进'))
+  assert.ok(/派活前四件产物/.test(head), '协议开头必须有硬前置块')
+  assert.ok(/蒸馏角色卡和员工入职.*不等于流程走完/.test(head), '必须明确"蒸馏/入职 ≠ 流程完成"')
+  assert.ok(/jarvis_store\(mode="save", itemType="doc"/.test(head), '必须给出写产物的正确工具调用')
+})

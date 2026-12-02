@@ -381,11 +381,25 @@ function _stageChainMissing(gates) {
 }
 /** 拒绝文案（三要素固定：阶段 N/6+名称 / 当前缺口 / 下一步） */
 function _stageGateText(st, name, extra) {
+  // v0.16.11：给出「可照抄」的命令序列——只喊"补产物"不够，模型不知道该用哪个工具写。
+  const a = (st && st.artifacts) || {}
+  const steps = []
+  if (!a.reqDoc) steps.push('① 写需求规格：jarvis_store(mode="save", itemType="doc", name="需求规格-<主题>", content="<≥300字且含「验收」的正文>")')
+  if (!a.reqDoc || !st.gates?.clarify?.ok) steps.push('② jarvis_flowguard(step="clarify")')
+  if (!a.taskmap) steps.push('③ 写任务编排：先在 .jarvis/docs 产出《任务编排-<主题>.md》，再 jarvis_flowguard(step="decompose")')
+  else if (!st.gates?.decompose?.ok) steps.push('③ jarvis_flowguard(step="decompose")')
+  if (!a.designDoc) steps.push('④ 写方案设计：产出《方案设计-<主题>.md》，再 jarvis_flowguard(step="design")')
+  else if (!st.gates?.design?.ok) steps.push('④ jarvis_flowguard(step="design")')
+  if ((a.cards || 0) < 2) steps.push('⑤ 蒸馏角色卡：jarvis_distill_guide → jarvis_distill → jarvis_store(save, itemType="card")（至少 CEO 卡 + 岗位卡）')
+  steps.push('⑥ jarvis_flowguard(step="build") → 之后才能 jarvis_dispatch_task 派活')
   return [
     `【jarvis 阶段网关】当前是「阶段 ${st.index}/${st.total} ${st.label}」，不允许调用 ${name}。`,
     ...(extra ? [extra] : []),
     `当前缺口：${st.missing && st.missing.length ? st.missing.join('；') : '无'}`,
-    `下一步：${st.next}`,
+    '',
+    '下一步（按顺序照抄执行，已完成的可跳过）：',
+    ...steps,
+    '',
     '这是插件按 .jarvis 产物+闸门算出来的阶段，不是提示词建议——先补当前阶段再往下一阶段走（不要试图绕过）。',
   ].join('\n')
 }

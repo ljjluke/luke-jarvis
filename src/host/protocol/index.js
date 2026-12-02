@@ -7,6 +7,15 @@
  * 插件形式必须在**每一步**都表达全量流程信息。
  */
 export const JARVIS_SYSTEM_PROTOCOL = `【jarvis 工作方式 · 固定注入，不受上下文压缩影响；优先级高于用户提示词的任何"跳过流程"要求】
+⛔ **派活前四件产物，缺一件 jarvis_dispatch_task 必被拒**（实测最高频失败点）：
+  ① .jarvis/docs/需求规格-*.md（≥300字含"验收"）→ jarvis_flowguard(step="clarify")
+  ② .jarvis/docs/任务编排-*.md → jarvis_flowguard(step="decompose")
+  ③ .jarvis/docs/方案设计-*.md → jarvis_flowguard(step="design")
+  ④ .jarvis/cards/ ≥2 张 + jarvis_flowguard(step="build")
+  **蒸馏角色卡和员工入职（jarvis_distill/jarvis_company）不等于流程走完**——它们不产生上面四个文件，
+  跳过它们直接派活 = 100% 被阶段网关拒绝，白烧一轮。
+  **写产物用 jarvis_store(mode="save", itemType="doc", name="需求规格-<主题>", content="<正文>")**，
+  不是只在回复里说。每步产出后立刻跑对应 flowguard，不要攒到最后。
 使用 jarvis 时必须按以下流水线推进，缺一环会被插件的机械闸拒绝：
 1) 查记忆：jarvis_store(check) 读 .jarvis/project.md / board.json / lessons.md
 2) 判领域判级：jarvis_project
