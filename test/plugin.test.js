@@ -5906,3 +5906,51 @@ test('jarvis_ponder_check：真 SOLO（solo:true + agents 全 0 + 有产出）�
     assert.ok(!r.issues.some((i) => i.includes('SOLO 模式却报')), '不应误报矛盾')
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 })
+
+// ── v0.15.28：ponder 解耦——jarvis 只定义契约，强制依赖外部 ponder ──
+test('resolvePonderDir/ponderContractOk：外部 ponder 契约校验（stages≥9 + step-guard.cjs）', async () => {
+  const { resolvePonderDir, ponderContractOk } = await import('../src/host/runtime.js')
+  const fs2 = fs
+  const path2 = path
+  // 造一个「契约合格」的临时 ponder
+  const home = fs2.mkdtempSync(path2.join(os.tmpdir(), 'ponder-contract-'))
+  const goodDir = path2.join(home, 'skills', 'ponder')
+  fs2.mkdirSync(path2.join(goodDir, 'stages'), { recursive: true })
+  for (const st of ['interview', 'shensi', 'divergence', 'bagua', 'plans', 'converge', 'score', 'simulate', 'debate', 'synthesis']) {
+    fs2.writeFileSync(path2.join(goodDir, 'stages', st + '.json'), '{}')
+  }
+  fs2.mkdirSync(path2.join(goodDir, 'scripts'), { recursive: true })
+  fs2.writeFileSync(path2.join(goodDir, 'scripts', 'step-guard.cjs'), '// sg')
+  try {
+    const c = ponderContractOk(goodDir)
+    assert.strictEqual(c.ok, true, '合格契约应 ok: true（stages=' + c.stages + '）')
+    assert.ok(c.stages >= 9, 'stages 应 ≥9')
+    // 缺 step-guard 的坏契约
+    const badDir = path2.join(home, 'bad')
+    fs2.mkdirSync(path2.join(badDir, 'stages'), { recursive: true })
+    fs2.writeFileSync(path2.join(badDir, 'stages', 'x.json'), '{}')
+    const cb = ponderContractOk(badDir)
+    assert.strictEqual(cb.ok, false, 'stages 不足 + 无 step-guard 应 ok: false')
+    // resolvePonderDir 尊重 PONDER_SKILL_DIR
+    const prev = process.env.PONDER_SKILL_DIR
+    process.env.PONDER_SKILL_DIR = goodDir
+    try {
+      const r = resolvePonderDir('/nonexistent-pkg')
+      assert.strictEqual(r && r.source, 'env', 'PONDER_SKILL_DIR 应优先解析为 env 来源')
+      assert.strictEqual(r.dir, goodDir)
+    } finally {
+      if (prev === undefined) delete process.env.PONDER_SKILL_DIR; else process.env.PONDER_SKILL_DIR = prev
+    }
+  } finally { fs2.rmSync(home, { recursive: true, force: true }) }
+})
+test('apply 不再无条件覆盖外部 ponder：源码断言（已存在只校验不 copy）', () => {
+  const src = fs.readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
+  // 解耦口径：ponderExists 分支——存在则只校验，不同步
+  assert.ok(/ponderExists/.test(src), 'apply 应有 ponderExists 判断（区分已存在/不存在）')
+  assert.ok(/契约不匹配|契约/.test(src), 'apply 应对已存在 ponder 做契约校验')
+  // 不能在「已存在」分支里调 syncDir（否则又变覆盖）
+  const syncIdx = src.indexOf('syncDir(ponderSrc, ponderDest')
+  const existsIdx = src.indexOf('if (!ponderExists)')
+  assert.ok(existsIdx >= 0, '应有 if (!ponderExists) 才 bootstrap 的分支')
+  assert.ok(syncIdx > existsIdx, 'syncDir 只应在 !ponderExists（bootstrap）分支里，不在已存在分支')
+})

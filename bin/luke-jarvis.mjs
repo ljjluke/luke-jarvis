@@ -119,6 +119,15 @@ function setup() {
   ]
   for (const s of skills) {
     if (fs.existsSync(s.dest) && !has('force') && !DRY) {
+      // v0.15.28 解耦：ponder 外部已安装 -> 尊重外部实现，只提示不覆盖；jarvis 只定义契约
+      if (String(s.label).startsWith('ponder')) {
+        let st = 0
+        try { st = fs.readdirSync(path.join(s.dest, 'stages')).filter((f) => String(f).endsWith('.json')).length } catch { st = 0 }
+        const sg = fs.existsSync(path.join(s.dest, 'scripts', 'step-guard.cjs'))
+        if (st >= 9 && sg) say(`  ${C.ok('ok')} ${s.label}（外部已安装，契约满足 stages=${st}+step-guard；不覆盖；--force 才用包内版）`)
+        else say(`  ${C.warn('warn')} ${s.label}（外部已存在但契约不匹配 stages=${st} step-guard=${sg}；升级外部 ponder 或 --force 用包内版）`)
+        continue
+      }
       say(`  ${C.warn('skip')} ${s.label}（已存在；加 --force 覆盖）`)
       continue
     }

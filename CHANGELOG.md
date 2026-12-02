@@ -6,6 +6,39 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.15.28] - 2026-12-02
+
+### ponder 解耦：jarvis 只定义契约，强制依赖外部 ponder 实现
+
+用户定调：jarvis 内部不再内嵌 ponder，改为强制依赖外部安装的 ponder。
+
+**核实到的事实**
+- DSH **没有独立的 ponder 插件**；「外部」只有第三方旧版 `/opt/work/ponder-skill/skills/ponder`
+  （无 stages/、脚本是 .js、状态文件 step-guard.json）与 jarvis 自带 `skills/ponder`（有 stages/、.cjs、step-guard.cjson）。
+- jarvis 的核验判据（jarvis_ponder_check 的 stage-*.json + step-guard.cjson + EXPECT_KEYS）**强绑 stage 契约**，
+  只能由「满足契约的 pond」产出；第三方旧版契约不兼容。
+- 结论：可以解耦成「jarvis 定义契约 + 强制依赖外部实现」，但不能直接用契约不兼容的第三方旧版（否则核验全废）。
+
+**改动**
+- `runtime.js` 新增：
+  · `resolvePonderDir(pkgRoot)`：按优先级解析 ponder 目录——① `PONDER_SKILL_DIR` env（显式）② `~/.dsh/skills/ponder`（外部/软链，主路径）③ 包内兜底。
+  · `ponderContractOk(dir)`：契约自检——stages/*.json ≥9 + scripts/step-guard.cjs 存在，不满足返回 reason。
+- `plugin.js` apply()：**不再无条件同步覆盖** ponder。已存在 → 只校验契约、不覆盖（尊重外部安装/升级）；
+  不存在 → 从包内 bootstrap 一次（首次兜底）；契约不匹配 → 记警告（不阻断加载）。
+- `review.js` think：ponderDir 改用 resolvePonderDir 解析（不再硬编码 home）。
+- `bin/luke-jarvis.mjs` setup：ponder 已存在时打印契约状态（满足/不匹配 + 是否覆盖），不静默 skip。
+
+验证：
+- resolvePonderDir 在本部署解析为 `{ dir: ~/.dsh/skills/ponder, source: 'external' }`，契约 ok（stages=9 + step-guard）；
+- 重启后 ~/.dsh/skills/ponder **仍是软链未被覆盖**（`readlink` = /opt/work/first/luke-jarvis/...）；
+  服务 active、state 200、无 ponder 错误；
+- 全量 687/687（新增 2 条：契约校验 env 优先 / apply 不在已存在分支覆盖）；doctor 显示 ponder 契约 ok。
+
+**边界（如实标注）**
+- 「强制依赖外部」的代价：外部 ponder 升级若改了 stage 契约，jarvis_ponder_check 会不匹配 → 需同步契约；
+  契约自检会在 doctor / ponderContractOk 暴露，不会静默假过。
+- 包内 `skills/ponder` 保留为 bootstrap 兜底与开发用；正常运行时优先外部。
+
 ## [0.15.27] - 2026-12-02
 
 ### 根因：注入成员的 brief 仍在教「必须 SOLO」——前几轮漏改的唯一一处

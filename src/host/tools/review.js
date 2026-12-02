@@ -12,7 +12,7 @@ import { JARVIS_SYSTEM_PROTOCOL, JARVIS_CULTURE } from '../protocol/index.js'
 import { MEMBER_DELIBERATION, DELIBERATION_MARK } from '../protocol/deliberation.js'
 import { COORD_TASK_RE, TERMINAL_TASK_STATUS, ACTIVE_TEAM_MARKER_TTL_MS, ACTIVE_TEAM_MAX_AGE_MS, ARCHIVED_TEAM_RE, resolveOwnedTeams, looksLikePluginRepo, stateRootConflict, writeActiveTeamMarker } from '../gates/ownership.js'
 import { findRoleCard, cardStructureOk, CARD_SECTION_MARK } from '../state/cards.js'
-import { listNames, readTextSafe, hasTeamJson, resolveWorkspace, ponderVerifyProjectDir, getFsService, getRuntimeContext, getLatestExec, getResolvedWorkspace, markJarvisSession, isJarvisSession } from '../runtime.js'
+import { listNames, readTextSafe, hasTeamJson, resolveWorkspace, ponderVerifyProjectDir, getFsService, getRuntimeContext, getLatestExec, getResolvedWorkspace, markJarvisSession, isJarvisSession, resolvePonderDir, ponderContractOk } from '../runtime.js'
 import { MEMORY_MAX_AGE_MS, checkMemoryFresh, _readGates, _memoryState, recordGate, _flowState } from '../gates/store.js'
 import { JARVIS_STAGES, STAGE_LABELS, STAGE_GATE, STAGE_DENY, PAID_WORK_TOOLS, computeStage, renderStage, jarvisStageGate, captainExecutionGuard } from '../gates/stage.js'
 import { TEAM_TOOLS, jarvisFlowGuard } from '../gates/flow.js'
@@ -267,7 +267,11 @@ export const REVIEW_TOOLS = [
       const stakes = String(args.stakes ?? 'medium').trim()
       const home = os.homedir ? os.homedir() : '/root'
       const projectDir = String(args.projectDir ?? '').trim() || (resolveWorkspace(getRuntimeContext()) || '.')
-      const ponderDir = String(args.ponderDir ?? '').trim() || path.join(home, '.dsh/skills/ponder')
+      // v0.15.28 解耦：ponder 用外部契约解析（args > PONDER_SKILL_DIR > ~/.dsh/skills/ponder > 包内兜底）
+      const _pkgRoot = _require('node:path').resolve(_require('node:path').dirname(_require('node:url').fileURLToPath(import.meta.url)), '..', '..')
+      const ponderResolved = resolvePonderDir(_pkgRoot)
+      const ponderDir = String(args.ponderDir ?? '').trim() || (ponderResolved ? ponderResolved.dir : path.join(home, '.dsh/skills/ponder'))
+      const ponderContract = ponderContractOk(ponderDir)
       const dataDirHint = projectDir + '/.jarvis/ponder-runs/<你的 run_id>/'
       const sg = ponderDir + '/scripts/step-guard.cjs'
 

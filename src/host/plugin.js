@@ -605,10 +605,28 @@ export function apply(ctx, config) {
       const jarvisSrc = pathx.join(pkgRoot, 'skills', 'jarvis.md')
       const jarvisDest = pathx.join(dshHome, 'skills', 'jarvis', 'SKILL.md')
       syncOne(jarvisSrc, jarvisDest)
-      // ② ponder 整目录（SKILL.md + stages/ + engine/ + scripts/ + resources/ + references/）
+      // ② ponder 整目录（v0.15.28 解耦）：jarvis 只定义契约，**强制依赖外部 ponder** 实现。
+      //   · 外部 ~/.dsh/skills/ponder 已存在 → 只校验契约（stages≥9 + step-guard.cjs），**不覆盖**
+      //     （尊重外部安装/升级；覆盖会让用户升级的 ponder 被 jarvis 包内旧版顶掉）。
+      //   · 外部不存在 → 从包内 bootstrap 一次（仅首次安装兜底，拷贝后即视为"外部"）。
+      //   · 契约不匹配 → 记警告（不阻断插件加载；ponder_check/think 会据此明确报错）。
       const ponderSrc = pathx.join(pkgRoot, 'skills', 'ponder')
       const ponderDest = pathx.join(dshHome, 'skills', 'ponder')
-      if (fsx.existsSync(ponderSrc)) syncDir(ponderSrc, ponderDest, '')
+      const ponderExists = fsx.existsSync(ponderDest)
+      if (!ponderExists) {
+        if (fsx.existsSync(ponderSrc)) { syncDir(ponderSrc, ponderDest, ''); console.log('[jarvis] ponder 未安装 → 已从包内 bootstrap 到 ' + ponderDest) }
+      } else {
+        // 已存在：只做契约自检，不覆盖
+        try {
+          const stagesDir = pathx.join(ponderDest, 'stages')
+          let stages = 0
+          try { stages = fsx.readdirSync(stagesDir).filter((f) => String(f).endsWith('.json')).length } catch { stages = 0 }
+          const sg = fsx.existsSync(pathx.join(ponderDest, 'scripts', 'step-guard.cjs'))
+          if (stages < 9 || !sg) {
+            console.warn('[jarvis] 外部 ponder 契约不匹配（stages=' + stages + ', step-guard=' + sg + '）——ponder_check 会报错；请升级外部 ponder 或设 PONDER_SKILL_DIR')
+          }
+        } catch { /* 自检失败不阻断 */ }
+      }
     } catch { /* skill 同步失败绝不能阻断插件加载 */ }
     // 设置面板配置落定（volatile 字段是 { get() } 引用：绑定实时 getter，面板保存即生效；
     // 测试/旧运行时的裸值走同一桥，非法值忽略，与旧语义一致）

@@ -10,6 +10,56 @@
 import { createRequire } from 'node:module'
 const _require = createRequire(import.meta.url)
 
+// ── ponder 技能目录解析 + 契约自检（v0.15.28 解耦：jarvis 不再内嵌 ponder，强制依赖外部实现）──
+// 契约由 jarvis 定义（十阶段 + stage-*.json + step-guard.cjson），外部只负责提供实现。
+// 优先级：① PONDER_SKILL_DIR 环境变量（显式）② ~/.dsh/skills/ponder（外部安装/软链，本部署主路径）③ 包内兜底。
+/**
+ * 解析 ponder 技能目录（绝对路径）。返回 { dir, source } 或 null。
+ * source: 'env' | 'external' | 'bundled'
+ */
+export function resolvePonderDir(pkgRoot) {
+  try {
+    const fs = _require('node:fs')
+    const path = _require('node:path')
+    const os = _require('node:os')
+    const candidates = []
+    const envDir = String(process.env.PONDER_SKILL_DIR || '').trim()
+    if (envDir) candidates.push({ dir: envDir, source: 'env' })
+    const dshHome = String(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'))
+    candidates.push({ dir: path.join(dshHome, 'skills', 'ponder'), source: 'external' })
+    if (pkgRoot) candidates.push({ dir: path.join(pkgRoot, 'skills', 'ponder'), source: 'bundled' })
+    for (const c of candidates) {
+      if (c.dir && fs.existsSync(c.dir)) return { dir: c.dir, source: c.source }
+    }
+  } catch { /* 解析失败 */ }
+  return null
+}
+
+/**
+ * 校验 ponder 目录是否满足 jarvis 的 stage 契约。
+ * 契约：stages/ 下 ≥ 9 个 *.json（十阶段缺一不可）+ scripts/step-guard.cjs 存在。
+ * 返回 { ok, stages, hasStepGuard, dir, reason }。
+ */
+export function ponderContractOk(dir) {
+  const out = { ok: false, stages: 0, hasStepGuard: false, dir: String(dir || ''), reason: '' }
+  if (!dir) { out.reason = 'ponder 目录为空（未解析到外部 ponder）'; return out }
+  try {
+    const fs = _require('node:fs')
+    const path = _require('node:path')
+    out.hasStepGuard = fs.existsSync(path.join(dir, 'scripts', 'step-guard.cjs'))
+    try {
+      out.stages = fs.readdirSync(path.join(dir, 'stages')).filter((f) => String(f).endsWith('.json')).length
+    } catch { out.stages = 0 }
+    out.ok = out.stages >= 9 && out.hasStepGuard
+    if (!out.ok) {
+      if (out.stages < 9) out.reason = `stages/ 只有 ${out.stages} 个 *.json（契约要求 ≥9）`
+      else if (!out.hasStepGuard) out.reason = '缺 scripts/step-guard.cjs（无法跑十阶段/核验）'
+    }
+  } catch (e) { out.reason = String((e && e.message) || e) }
+  return out
+}
+
+
 // ── 用户工作区解析（修复：插件原用 process.cwd()=服务进程目录，不是用户工作区
 //    ——导致 jarvis_board/company-state/记忆写到 /root/.dsh/profiles/web/.jarvis/
 //    而非项目 <workspace>/.jarvis/（用户实测"交付了但文件不存在"=路径漂移）；
