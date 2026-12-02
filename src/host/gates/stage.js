@@ -85,20 +85,55 @@ export function isReadOnlyShell(command, toolName) {
   void toolName
   return true
 }
-const _captainCache = { at: 0, cwd: '', ids: new Set() }
+const _captainCache = { at: 0, cwd: '', esc: '', ids: new Set() }
 /** 未建队时的「默认 captain」标记：认不出真实 captain 但工作区是 jarvis 时，
  *  把所有调用当作顶层 captain 处理（见 captainExecutionGuard 的兜底分支）。 */
 export const ANY_TOPLEVEL = '__jarvis-any-toplevel__'
 
+/**
+ * 逃生阀是否真被人工授权开启（v0.16.6）。
+ * 实证：模型被守卫拦住后，照着拒绝文案自己 touch .jarvis/allow-captain-exec，
+ * 再调原生 subagent 绕过整个协议（4 个成员 preset 变 anchored-standard、0 处 ponder）。
+ * 所以不能"文件存在即放行"，必须有人工授权痕迹：
+ *   · 内容 ≥20 字且含 authorized-by / authorized_by / 授权 之一；
+ *   · mtime 必须早于本进程启动至少 60 秒（同会话现建现用不给过）。
+ */
+function _captainEscapeHatchOn(cwd) {
+  try {
+    const fs = _require('node:fs')
+    const path = _require('node:path')
+    const f = path.join(String(cwd), '.jarvis', 'allow-captain-exec')
+    if (!fs.existsSync(f)) return false
+    const txt = String(fs.readFileSync(f, 'utf8') || '').trim()
+    if (txt.length < 20) return false
+    if (!/(authorized-by|authorized_by|授权|approved-by|approved_by)/i.test(txt)) return false
+    try {
+      const st = fs.statSync(f)
+      const bootApprox = Date.now() - Math.floor(process.uptime() * 1000)
+      if (st.mtimeMs > bootApprox - 60000) return false
+    } catch { return false }
+    return true
+  } catch { return false }
+}
+
 export function _captainIds(cwd) {
   const now = Date.now()
-  if (_captainCache.cwd === cwd && now - _captainCache.at < 3000) return _captainCache.ids
+  // v0.16.6：缓存 key 必须含逃生阀指纹——否则人工授权/撤销后 3 秒内仍用旧判定。
+  // （模型自建逃生阀后若命中旧缓存 = 被放行，这是安全缺口。）
+  let escFp = ''
+  try {
+    const fstat = _require('node:fs').statSync(_require('node:path').join(String(cwd), '.jarvis', 'allow-captain-exec'))
+    escFp = String(fstat.mtimeMs) + ':' + String(fstat.size)
+  } catch { escFp = '-' }
+  if (_captainCache.cwd === cwd && _captainCache.esc === escFp && now - _captainCache.at < 3000) return _captainCache.ids
   const ids = new Set()
   try {
     const fs = _require('node:fs')
     const path = _require('node:path')
-    // 只对 jarvis 工作区生效（非 jarvis 项目不受影响）；.jarvis/allow-captain-exec = 逃生阀
-    if (fs.existsSync(path.join(cwd, '.jarvis')) && !fs.existsSync(path.join(cwd, '.jarvis/allow-captain-exec'))) {
+    // 只对 jarvis 工作区生效（非 jarvis 项目不受影响）。
+    // v0.16.6：逃生阀不再是"空文件即放行"——模型看到提示会自己 touch 它绕过整个协议（实证）。
+    // 现在要求：文件存在 **且** 含人工授权声明，空白文件不算。
+    if (fs.existsSync(path.join(cwd, '.jarvis')) && !_captainEscapeHatchOn(String(cwd))) {
       const teamsDir = path.join(cwd, '.agent-teams')
       let found = 0
       let names = []
@@ -126,6 +161,7 @@ export function _captainIds(cwd) {
   } catch { /* 无 .agent-teams/权限 → 不拦 */ }
   _captainCache.at = now
   _captainCache.cwd = cwd
+  _captainCache.esc = escFp
   _captainCache.ids = ids
   return ids
 }
@@ -531,7 +567,8 @@ export function captainExecutionGuard(exec) {
         `${progress}` +
         `**为什么不能用 subagent 顶替**：你自己开子 agent = 绕过任务单 = 团队成员没名字没绩效没验收，交付无法追责。\n` +
         `**bash / 读写工具在未建队时不拦**——你要处理附件、读资料、写文档都直接做，不用开子 agent。\n` +
-        `**确需临时调试**（如一次性探查）：创建空文件 \`.jarvis/allow-captain-exec\` 可放行全部工具，用完删掉。`
+        '**确需临时调试**（如一次性探查）：由人工（非模型）在会话之外创建 .jarvis/allow-captain-exec，' +
+        '内容写明 "authorized-by: <批准人> / reason: <原因>" 才生效（空白文件不算、模型自建不算、本会话内新建不算）——防流程被自我绕过。'
     }
     // 缺陷 d 修复（2026-11-14 实证）：拒绝文案必须带「当前阶段 + 卡在哪 + 该走哪一步」。
     // 原因：原文案只说「改走派活」，但若流程还停在 clarify（前置产物没齐），

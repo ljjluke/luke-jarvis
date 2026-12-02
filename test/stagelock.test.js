@@ -16,7 +16,13 @@ function mkWs({ teams = null, escape = false, jarvis = true } = {}) {
       fs.writeFileSync(path.join(dir, '.agent-teams', t.name, 'team.json'), JSON.stringify({ captainSessionId: t.cap, tasks: [] }))
     }
   }
-  if (escape) fs.writeFileSync(path.join(dir, '.jarvis/allow-captain-exec'), '')
+  if (escape) {
+    // v0.16.6：逃生阀必须人工授权（声明 + 早于进程启动），空文件不再放行。
+    const f = path.join(dir, '.jarvis/allow-captain-exec')
+    fs.writeFileSync(f, 'authorized-by: test-operator\nreason: 单元测试模拟人工授权')
+    const old = Date.now() - 10 * 60 * 1000
+    fs.utimesSync(f, new Date(old), new Date(old))
+  }
   return dir
 }
 function rm(d) { fs.rmSync(d, { recursive: true, force: true }) }
@@ -63,11 +69,19 @@ test('根治：jarvis_* 工具仍然全部放行（建队通道不能被堵）',
   } finally { rm(ws) }
 })
 
-test('根治：逃生阀 allow-captain-exec 生效（调试不被锁死）', () => {
+test('根治：逃生阀 allow-captain-exec 只有人工授权才生效（空文件/模型自建不算）', () => {
+  // 空文件（模型照提示自己 touch 的那种）→ 不放行
+  const blank = mkWs()
+  try {
+    fs.writeFileSync(path.join(blank, '.jarvis/allow-captain-exec'), '')
+    assert.ok(_captainIds(blank).has(ANY_TOPLEVEL), '空逃生阀不得放行（模型会自建绕过协议）')
+    assert.ok(typeof captainExecutionGuard(mkExec('subagent', blank, 'sx')) === 'string', '空逃生阀下 subagent 仍被拦')
+  } finally { rm(blank) }
+  // 人工授权（声明 + 早于启动）→ 放行
   const ws = mkWs({ escape: true })
   try {
-    assert.equal(_captainIds(ws).size, 0, '有逃生阀时不标记任何 captain')
-    assert.equal(captainExecutionGuard(mkExec('subagent', ws, 'sx')), undefined, '逃生阀下应放行')
+    assert.equal(_captainIds(ws).size, 0, '人工授权的逃生阀不标记任何 captain')
+    assert.equal(captainExecutionGuard(mkExec('subagent', ws, 'sx')), undefined, '人工授权下应放行')
   } finally { rm(ws) }
 })
 

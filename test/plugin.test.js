@@ -2610,9 +2610,24 @@ test('captainExecutionGuard：captain 在 jarvis 工作区用 bash/edit → 拒�
   assert.strictEqual(captainExecutionGuard(exec('bash', 'sess-cap', plain)), undefined, '非 jarvis 工作区放行')
   assert.strictEqual(captainExecutionGuard({ name: 'bash' }), undefined, '无 agent 放行')
 
-  // 逃生阀
-  fs.writeFileSync(path.join(proj, '.jarvis', 'allow-captain-exec'), '')
-  assert.strictEqual(captainExecutionGuard(exec('bash', 'sess-cap', proj)), undefined, '逃生阀存在时放行')
+  // 逃生阀（v0.16.6）：
+  //   · 只作用于「未建队」分支（认不出 captain 时）；已建队时 captain 仍按 team.json 精确判定，
+  //     逃生阀不参与（这是既有设计：逃生阀是为"建队前调试"准备的，不是给 captain 开后门）。
+  //   · 且必须人工授权（声明 + 早于进程启动），空文件/模型自建不算。
+  const esc = path.join(proj, '.jarvis', 'allow-captain-exec')
+  fs.writeFileSync(esc, '')
+  assert.strictEqual(typeof captainExecutionGuard(exec('bash', 'sess-cap', proj)), 'string', '已建队 captain 应仍被拒（逃生阀不解除 captain 限制）')
+  // 未建队场景验证逃生阀语义——用独立目录（_captainIds 有 3 秒缓存，换目录才不被上一段的
+  // "已建队"结果复用）
+  const escProj = path.join(base, 'escproj')
+  fs.mkdirSync(path.join(escProj, '.jarvis'), { recursive: true })
+  const esc2 = path.join(escProj, '.jarvis', 'allow-captain-exec')
+  fs.writeFileSync(esc2, '')
+  assert.ok(typeof captainExecutionGuard(exec('subagent', 'sess-any', escProj)) === 'string', '未建队+空逃生阀 → subagent 仍拦')
+  fs.writeFileSync(esc2, 'authorized-by: test-operator\nreason: 单元测试模拟人工授权')
+  const old = Date.now() - 10 * 60 * 1000
+  fs.utimesSync(esc2, new Date(old), new Date(old))
+  assert.strictEqual(captainExecutionGuard(exec('subagent', 'sess-any', escProj)), undefined, '未建队+人工授权逃生阀 → 放行')
 })
 
 // ── v0.3.7：真实运行报错回执的三处修复（建队查重 / busy 判断 / read-before-edit）──
@@ -6222,4 +6237,38 @@ test('阶段闸：有 jarvis tickets 无 team.json 也能过 build（jarvis 派�
   assert.strictEqual(st.stage, 'execute', 'build 过后应进 execute')
   assert.ok(st.missing.some((m) => /未完成任务/.test(m)), '未完成 ticket 应计入缺口：' + st.missing.join('；'))
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+// ── v0.16.6：逃生阀必须人工授权（模型不能自己开门绕过协议）──
+test('captain 逃生阀：空文件/刚创建/无授权声明都不放行；只有人工授权且早于进程启动才放行', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const { _captainIds } = await import('../src/host/gates/stage.js')
+  const ANY = '__jarvis-any-toplevel__'
+  const mk = () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'esc-'))
+    fs.mkdirSync(path.join(d, '.jarvis'), { recursive: true })
+    return d
+  }
+  const dirs = []
+  // ① 无逃生阀 → 拦
+  const a = mk(); dirs.push(a)
+  assert.ok(_captainIds(a).has(ANY), '无逃生阀时必须按 captain 拦（未建队场景）')
+  // ② 空文件（模型自建那种）→ 仍拦
+  const b = mk(); dirs.push(b)
+  fs.writeFileSync(path.join(b, '.jarvis/allow-captain-exec'), '')
+  assert.ok(_captainIds(b).has(ANY), '空逃生阀文件不得放行（模型会自己 touch）')
+  // ③ 有声明但刚创建 → 仍拦
+  const c = mk(); dirs.push(c)
+  fs.writeFileSync(path.join(c, '.jarvis/allow-captain-exec'), 'authorized-by: x\nreason: 排查')
+  assert.ok(_captainIds(c).has(ANY), '同会话现建的逃生阀不得放行')
+  // ④ 有声明且早于进程启动 → 放行
+  const d = mk(); dirs.push(d)
+  const f = path.join(d, '.jarvis/allow-captain-exec')
+  fs.writeFileSync(f, 'authorized-by: lijianjun\nreason: 线上临时排查问题')
+  const old = Date.now() - 10 * 60 * 1000
+  fs.utimesSync(f, new Date(old), new Date(old))
+  assert.ok(!_captainIds(d).has(ANY), '人工授权且早于启动的逃生阀应放行')
+  for (const x of dirs) fs.rmSync(x, { recursive: true, force: true })
 })
