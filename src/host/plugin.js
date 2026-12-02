@@ -1154,16 +1154,19 @@ export function apply(ctx, config) {
               let askedRaw = ''
               try { const m = String((req && req.url) || '').match(/[?&]workspace=([^&]+)/); if (m) askedRaw = decodeURIComponent(m[1]) } catch { /* 忽略 */ }
               let projectDir = ''
-              try { projectDir = requestWorkspace(ctx, req) } catch { projectDir = '' }
-              if (!projectDir && isScaffoldInit && askedRaw) {
-                // 初始化通道：只要求"存在且是目录"，随后由 jarvis_store 自己建 .jarvis/
+              // 初始化通道优先：显式请求了 workspace + 是 scaffold 调用 → 直接用该目录，
+              //   不经过 requestWorkspace（否则它会因白名单回退到 live 会话的 cwd，把初始化做错地方）。
+              if (isScaffoldInit && askedRaw) {
                 try {
                   const fsx2 = _require('node:fs')
                   const px2 = _require('node:path')
                   if (/^\/|^[A-Za-z]:[\\/]/.test(askedRaw) && fsx2.existsSync(askedRaw) && fsx2.statSync(askedRaw).isDirectory()) {
                     projectDir = px2.resolve(askedRaw)
                   }
-                } catch { /* 非法 → 保持空，下面报错 */ }
+                } catch { /* 非法 → 保持空 */ }
+              }
+              if (!projectDir) {
+                try { projectDir = requestWorkspace(ctx, req) } catch { projectDir = '' }
               }
               if (!projectDir) return sendJsonLocal(res, 200, { ok: false, tool, error: '没有解析到工作区（带 ?workspace=<项目绝对路径>）' })
               // v0.16.9：显式传了 workspace 但被白名单拒（空目录无 .jarvis/）时，别静默回退到
