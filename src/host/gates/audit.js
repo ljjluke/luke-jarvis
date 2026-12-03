@@ -462,17 +462,40 @@ export async function checkPonderVerify(fsSvc, projectDir, path, owned) {
     const normId = (x) => String(x || '').trim().toLowerCase()
       .replace(/^ticket-m?/, '').replace(/^task-/, '').replace(/^t\.?/, '')
     const passedNorm = new Set([...passed].map(normId))
-    // 成员回报是否贴 verify 证据（已有 PASS 记录的单豁免）
+    // v0.16.15：诚实降级通道——ponder 真不可用时（插件未挂载/工具不存在），成员跑不了，
+    //   但也不该被静默跳过或死锁。判据要严：skipReason 必须对应**真实失败症状**，
+    //   泛泛的"我跳过了"不算（防一上来就跳过）。
+    const SKIP_SYMPTOM = /unknown tool\s*ponder|ponder_\*?\s*工具.*(不可用|未注册|不在)|插件未挂载|plugin not (mounted|installed)|no such tool\s*ponder|ponder_start.*not defined/i
+    const acceptedSkips = []
+    const rejectedSkips = []
     const noEvidence = []
     for (const t of tasks) {
       if (passed.has(String(t.id))) continue
       const rpt = String(t.report || '')
       if (!rpt) { noEvidence.push(t.id + '（回报为空）'); continue }
       const hasEvidence = /verdict\s*[:=]\s*PASS|completed\s*[:=]\s*\d+\s*\/\s*10|run_id\s*[:=]\s*run_|verify\s*[:=]\s*PASS|ten stages|十阶段.*PASS/i.test(rpt)
-      if (!hasEvidence) noEvidence.push(t.id)
+      if (hasEvidence) continue
+      // 有没有写 skipReason？
+      const m = rpt.match(/skipReason\s*[:=]\s*([^\n]+)/i)
+      if (m) {
+        const reason = String(m[1]).trim()
+        if (reason.length >= 8 && SKIP_SYMPTOM.test(reason)) {
+          acceptedSkips.push({ id: String(t.id), reason })
+          continue
+        }
+        rejectedSkips.push({ id: String(t.id), reason })
+      }
+      noEvidence.push(t.id)
     }
     if (noEvidence.length > 0) {
       missing.push(`成员回报缺 ponder verify 证据：${noEvidence.length}/${tasks.length}（${noEvidence.slice(0, 5).join('、')}）——成员须知第 9 条要求回报贴 step-guard verify 的原始输出（须含 verdict=PASS 与十阶段清单）；只有 run_id 或"我跑过了"不算证据。下一步：让该成员重发回报时带上 verify 输出，或 captain 用 jarvis_ponder_check 核验后留 PASS 记录。`)
+    }
+    if (rejectedSkips.length > 0) {
+      missing.push(`ponder 降级理由不成立：${rejectedSkips.length} 个任务的 skipReason 没对应到真实失败症状（如 "unknown tool ponder_start"、"ponder_* 工具不可用"）——泛泛的"跳过"不算合法降级。涉及：${rejectedSkips.slice(0, 5).map((x) => x.id + '(' + x.reason.slice(0, 30) + ')').join('、')}`)
+    }
+    // 已被接受的降级：只警告不阻断（让收口报告点名"这单是降级的"）
+    if (acceptedSkips.length > 0) {
+      missing.push(`⚠️ 降级（不阻断收口）：${acceptedSkips.length} 个任务因 ponder 不可用而跳过（${acceptedSkips.slice(0, 5).map((x) => x.id).join('、')}）——已在回报里写明原因：${acceptedSkips[0].reason.slice(0, 60)}`)
     }
     const unverified = tasks.filter((t) => {
       const n = normId(t.id)
@@ -480,6 +503,8 @@ export async function checkPonderVerify(fsSvc, projectDir, path, owned) {
       for (const pn of passedNorm) {
         if (pn && (n === pn || (n && n.startsWith(pn)) || (pn && pn.startsWith(n)))) return false
       }
+      // v0.16.15：合法降级的单不算"核验缺失"（它确实没跑，但理由成立）
+      if (acceptedSkips.some((x) => normId(x.id) === n)) return false
       return true
     })
     if (unverified.length > 0) {

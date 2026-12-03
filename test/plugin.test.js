@@ -6475,3 +6475,50 @@ test('captainExecutionGuard：depth-1 成员子会话（origin=subagent）必须
     assert.ok(typeof captainExecutionGuard(mkExec({})) === 'string', '顶层会话在未建队时仍应被拦')
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
+
+// ── v0.16.15：ponder 诚实降级 + 插件发现诚实度 ──
+test('checkPonderVerify：skipReason 必须对应真实失败症状才算合法降级（泛泛跳过不算）', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const { checkPonderVerify } = await import('../src/host/gates/audit.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ponder-skip-'))
+  const mkFs = () => ({
+    list: async (p) => { try { return fs.readdirSync(p) } catch { return [] } },
+    readText: async (p) => { try { return fs.readFileSync(p, 'utf8') } catch { return '' } },
+    readFileSync: (p) => { try { return fs.readFileSync(p, 'utf8') } catch { return '' } },
+  })
+  try {
+    for (const d of ['.jarvis/tickets', '.jarvis/docs/ponder-verify', '.agent-teams']) {
+      fs.mkdirSync(path.join(dir, d), { recursive: true })
+    }
+    // 两个 standard 档已完成任务：一个写了真实症状的 skipReason，一个写泛泛跳过
+    // 注意 collectCompletedMemberTasks 的判据：ended.outcome ∈ {completed,merged}、role、report 在 assignments[last].report.summary
+    const mkTicket = (id, role, report) => ({
+      id, ended: { outcome: 'completed' }, meta: { route: 'standard' },
+      assignments: [{ id: 'asg-' + id, role, state: 'ended', report: { summary: report } }],
+    })
+    const good = mkTicket('ticket-good', 'A', 'skipReason: unknown tool ponder_start (插件未挂载)')
+    const bad = mkTicket('ticket-bad', 'B', 'skipReason: 我跳过了')
+    fs.writeFileSync(path.join(dir, '.jarvis/tickets/ticket-good.json'), JSON.stringify(good))
+    fs.writeFileSync(path.join(dir, '.jarvis/tickets/ticket-bad.json'), JSON.stringify(bad))
+    const missing = await checkPonderVerify(mkFs(), dir, path, new Set())
+    const text = missing.join('\n')
+    assert.ok(/降级（不阻断收口）/.test(text), '真实症状的 skipReason 应被接受并警告：' + text)
+    assert.ok(/降级理由不成立/.test(text), '泛泛的 skipReason 应变打回：' + text)
+    assert.ok(!/ponder 核验缺失：1\/2 个.*ticket-good/.test(text), 'ticket-good 不应出现在"核验缺失"里')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+test('jarvis_provision：市场无匹配时必须给 marketNote（区分"没有"与"没查"）', async () => {
+  const mod = await import('../src/host/tools/org.js')
+  const tools = mod.ORG_TOOLS || mod.TOOLS || []
+  const t = (Array.isArray(tools) ? tools : []).find((x) => x && x.name === 'jarvis_provision')
+  assert.ok(t, 'jarvis_provision 应存在')
+  const r = await t.execute({ role: '测试员', needed: 'openvas nasl 解析', keywords: 'openvas,nasl' }, { agent: { session: { header: { cwd: '/tmp' } } } }, { get: () => undefined })
+  assert.ok(typeof r.marketNote === 'string', '必须有 marketNote 字段')
+  if ((r.marketCandidates || []).length === 0) {
+    assert.ok(r.marketNote.length > 0, '无候选时 marketNote 不能为空（否则和"没查"无法区分）')
+    assert.ok(/没有|不完整|不可用/.test(r.marketNote), 'marketNote 须明确说明原因：' + r.marketNote)
+  }
+  assert.ok('marketSource' in r, '必须暴露市场数据来源')
+})

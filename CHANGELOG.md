@@ -6,6 +6,37 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.15] - 2026-12-03
+### ponder 不可用时支持「诚实降级」；jarvis_provision 区分「没有」与「没查」
+
+用户定调：员工该在需要时用 ponder；「一定要有这个技能，而不是有 bug 导致无法使用」。
+ponder 插件本身一行未动（它是独立插件），只修 jarvis 侧的两处能力缺口。
+
+**P0 已验证（本轮实测，非推断）**：派一个 `route=complex` 探针单给「前端」成员，日志显示
+```
+bagua  phase=after agents=8  ✅
+plans  phase=after agents=5  ✅
+converge phase=after agents=0 ✅
+score  → 正在起 3 个评分 agent
+```
+v0.16.14 的成员判定修复生效：depth-1 成员子会话能起 subagent，ponder 的 8/5/3 agent 闸全部通过。
+
+**P1 — 诚实降级通道**（`src/host/gates/audit.js`）：
+- 原逻辑：ponder 跑不了 → 收口闸 `checkPonderVerify` 打回 → 死锁（既跑不了又不能收口）。
+- 新增：回报里 `skipReason=<原因>` 且原因**对应真实失败症状**（`unknown tool ponder_start` /
+  `ponder_* 工具不可用` / `插件未挂载` 等）→ 视为合法降级：不阻断收口，但以 `⚠️ 降级` 前缀
+  在 missing 里点名，便于收口报告披露。
+- 泛泛的「我跳过了」→ 仍打回（判据严格，防一上来就跳过）。
+
+**P2 — 插件发现诚实度**（`src/host/tools/org.js`）：
+- 原逻辑：市场无匹配时 `marketCandidates: []`，与「没查」无法区分。
+- 实测市场：`/tmp/market.json` 声明 14283 条、可解析 3808 条（文件截断）；sql/vuln/scan 关键词命中 **0**。
+- 新增 `marketNote` / `marketSource`：无候选时明确说明
+  「市场数据不完整（可解析 3808/14283），其中没有 X 相关候选——这不是"没查"，是市场上确实没有，
+  不要空等插件安装，直接用现有 bash/fs 实现」。
+
+验证：716/716 测试通过（新增 2 条：skipReason 严格判据、marketNote 必须非空）。
+
 ## [0.16.14] - 2026-12-03
 ### 成员子会话被误判为 captain → ponder 并行阶段起不了子 agent
 

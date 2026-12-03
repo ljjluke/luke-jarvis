@@ -1035,6 +1035,8 @@ export const ORG_TOOLS = [
           publicCapabilities: { type: 'array', items: { type: 'string' }, description: '公共能力（全员共享，不需岗位专属分配）' },
           installed: { type: 'array', items: { type: 'string' }, description: '当前已装、且与 needed 相关的插件（优先复用）' },
           marketCandidates: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, stars: { type: 'number' }, desc: { type: 'string' } } }, description: '市场候选（按 star 降序），needed 有匹配时才有' },
+          marketNote: { type: 'string', description: '市场扫描的诚实说明：有候选时为空；无候选时说明「已扫描 N 条/数据不完整」而非空数组让人误以为没查' },
+          marketSource: { type: 'string', description: '市场数据来源文件路径（空=未找到市场数据）' },
           plan: { type: 'string', description: 'CEO 可执行清单：该装什么、加到哪个预设、怎么让该岗用上' },
           rolePreset: { type: 'string', description: '该岗位的预设 id（jarvis-role-X）——派活时自动选用' },
           presetOk: { type: 'boolean', description: '岗位预设是否已成功注册进运行时' },
@@ -1075,27 +1077,47 @@ export const ORG_TOOLS = [
       // 已装里与 needed 相关的（优先复用）
       const installedRelated = probe.installed.filter((d) => safeKw.some((k) => d.toLowerCase().includes(k)))
       // 市场候选（读 dshmarket 缓存的市场 JSON；先看常见缓存位置）
+      // v0.16.15：市场扫描同时产出元信息（区分「没有」与「没查」）
+      const marketScan = { available: false, source: '', scanned: 0, declared: 0, truncated: false }
       const marketCandidates = (() => {
         const tryPaths = [
           '/tmp/market.json',
           path.join(prof, 'node_modules/dshmarket', '.cache', 'market.json'),
         ]
         let txt = ''
-        for (const p of tryPaths) { try { if (fs.existsSync(p)) { txt = fs.readFileSync(p, 'utf8'); break } } catch {} }
+        for (const p of tryPaths) { try { if (fs.existsSync(p)) { txt = fs.readFileSync(p, 'utf8'); marketScan.source = p; break } } catch {} }
         if (!txt) return []
+        marketScan.available = true
+        // 声明总数（文件头 "count": N）
+        try { const dm = txt.match(/"count"\s*:\s*(\d+)/); if (dm) marketScan.declared = Number(dm[1]) || 0 } catch {}
         // 容错解析（市场 JSON 可能超大/截断）：块级抓 name/category/description.en/stars
         const out = []
         const re = /"name":\s*"([^"]+)"[\s\S]{0,1200}?"category":\s*"([^"]*)"[\s\S]{0,400}?"description":\s*\{\s*"en":\s*"([^"]*)"[\s\S]{0,300}?"stars":\s*(\d+)/g
         let m
+        let scanned = 0
         while ((m = re.exec(txt)) && out.length < 3000) {
-          const name = m[1].toLowerCase(), desc = m[3].toLowerCase()
-          // name 命中优先（关键词作为独立片段，避免 test 命中 latest）；描述命中次之（关键词需≥4字防噪音）
+          scanned += 1
+          const name = m[1].toLowerCase()
           const hitName = safeKw.some((k) => new RegExp('(^|[^a-z0-9])' + k.replace(/[.*+?^${}()|[\]\\]/g, '') + '([^a-z0-9]|$)', 'i').test(name))
           if (!hitName) continue  // 只认 name 命中（desc 泛化命中会把无关高star插件凑进来，不诚实）
           out.push({ name: m[1], stars: Number(m[4]) || 0, desc: m[3].slice(0, 100) })
         }
+        marketScan.scanned = scanned
+        marketScan.truncated = Boolean(marketScan.declared && scanned > 0 && scanned < marketScan.declared)
         return out.sort((a, b) => b.stars - a.stars).slice(0, 8)
       })()
+      // 诚实说明：为什么没有候选（供模型正确判断是「没有」还是「没查」）
+      const buildMarketNote = () => {
+        if (marketCandidates.length > 0) return ''
+        if (!marketScan.available) {
+          return `市场数据不可用（未找到 market.json）——无法判断市场是否有「${needed || safeKw.join('/')}」相关插件。建议：先用现有 bash/fs 能力实现，或在 dshmarket 面板手动搜索。`
+        }
+        const dataNote = marketScan.truncated
+          ? `市场数据不完整（可解析 ${marketScan.scanned}/${marketScan.declared} 条，文件被截断）`
+          : `已扫描 ${marketScan.scanned} 条市场插件`
+        return `${dataNote}，其中**没有**「${needed || safeKw.join('/')}」相关的 name 命中。这不是"没查"，是市场上确实没有——不要空等插件安装，直接用现有 bash/fs 实现该能力。`
+      }
+      const marketNote = buildMarketNote()
       // 计划
       const lines = []
       if (role) lines.push(`岗位「${role}」能力分配：`)
@@ -1104,7 +1126,7 @@ export const ORG_TOOLS = [
         lines.push(`  · 建议安装（按 star）：${marketCandidates.slice(0, 3).map((c) => c.name + '(★' + c.stars + ')').join('、')}`)
         lines.push(`    安装：dsh plugin add ${marketCandidates[0].name}（profile=web），装完重启 dsh web`)
       } else if (needed) {
-        lines.push(`  · 市场未匹配到「${needed}」相关插件 → 用 dshmarket 面板搜索关键词：${safeKw.join('/')}`)
+        lines.push(`  · ${marketNote || (`市场未匹配到「${needed}」相关插件 → 用 dshmarket 面板搜索关键词：${safeKw.join('/')}`)}`)
       }
       lines.push(`  · 挂载：员工能力 = 预设 plugins 列表（agentPreset 创建时定死）→ 把这些插件加进该岗位使用的预设（或统一 jarvis-org），再派活`)
       lines.push(`  · 公共能力（不占岗位专属）：${publicCapabilities.join('；')}`)
@@ -1127,7 +1149,7 @@ export const ORG_TOOLS = [
           lines.push(`  · 岗位预设注册未完成：${presetResult.reason}（可先装插件再重调本工具）`)
         }
       } catch (e) { lines.push(`  · 岗位预设注册异常：${String((e && e.message) || e)}`) }
-      return { role, publicCapabilities, installed: installedRelated, marketCandidates, plan: lines.join('\n'), rolePreset: presetResult && presetResult.id || rolePresetId(role), presetOk: !!(presetResult && presetResult.ok), verdict: lines.join(' | ') }
+      return { role, publicCapabilities, installed: installedRelated, marketCandidates, marketNote, marketSource: marketScan.source, plan: lines.join('\n'), rolePreset: presetResult && presetResult.id || rolePresetId(role), presetOk: !!(presetResult && presetResult.ok), verdict: lines.join(' | ') }
     },
   },
 ]
