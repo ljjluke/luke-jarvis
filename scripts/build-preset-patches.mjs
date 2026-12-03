@@ -14,7 +14,10 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+const require = createRequire(import.meta.url)
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CHECK = process.argv.includes('--check')
@@ -39,6 +42,78 @@ const SPECS = [
     fallbackDescription: '严格顶层预设：无 bash / edit / write / subagent，顶层只能建队派活。',
   },
 ]
+
+/**
+ * 预设插件引用可解析性校验（v0.16.12 根治）。
+ *
+ * 事故：preset/agent.cordis.yml 里有两个装不上的引用
+ *   · '@deepseek-ai/dsh-workflow-worker-thread' —— 包里根本没有这个包
+ *   · '@deepseek-ai/dsh-tool-subagent-control/list-agents' —— 该包 exports 未导出此子路径
+ * → DSH 启动时 jarvis-core **整个插件激活失败**（只有一行 warning）→ 39 个 jarvis_* 工具
+ *   全部静默消失 → jarvis_dispatch_task "aborted before dispatch"，成员会话建不出来。
+ * 单测全绿（不跑 DSH 插件加载），只有真实部署才暴露 —— 所以在**构建期**挡死。
+ *
+ * 解析基准必须是部署环境（repo 自身没有 node_modules）：profile/node_modules → 全局 dsh → repo。
+ */
+let selectedProfiles = []
+function validatePluginRefs() {
+  const problems = []
+  const dshHome = String(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'))
+  const bases = []
+  try {
+    // ⚠️ 只校验「当前实际使用的 profile」——扫描所有 profile 会被旧备份（如
+    //   web.rollback-*）里残留的包误导（实证：worker-thread 只在 rollback 备份里有，
+    //   当前 web 没有，但扫全部 profile 时校验通过 → 放行了必然失败的引用）。
+    const profs = fs.readdirSync(path.join(dshHome, 'profiles'))
+      .filter((p) => p !== 'node_modules' && !p.startsWith('.'))
+    const target = String(process.env.JARVIS_VERIFY_PROFILE || 'web').trim() || 'web'
+    const picked = profs.includes(target) ? [target] : profs.filter((p) => !/rollback|bak|\.bak/i.test(p))
+    for (const p of picked) {
+      const nm = path.join(dshHome, 'profiles', p, 'node_modules')
+      if (fs.existsSync(nm)) bases.push(nm)
+    }
+    selectedProfiles = picked
+  } catch { /* 无 profiles 目录 */ }
+  // 全局 dsh 安装（本机形态：~/.nvm/versions/node/vX/lib/node_modules/@deepseek-ai/dsh/node_modules）
+  try {
+    const nvmRoot = path.join(os.homedir(), '.nvm', 'versions', 'node')
+    for (const v of fs.readdirSync(nvmRoot)) {
+      const g = path.join(nvmRoot, v, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'node_modules')
+      if (fs.existsSync(g)) bases.push(g)
+      const g2 = path.join(nvmRoot, v, 'lib', 'node_modules')
+      if (fs.existsSync(g2)) bases.push(g2)
+    }
+  } catch { /* 无 nvm */ }
+  bases.push(ROOT)
+
+  for (const spec of SPECS) {
+    const srcPath = path.join(ROOT, spec.src)
+    let text = ''
+    try { text = fs.readFileSync(srcPath, 'utf8') } catch { continue }
+    // 逐行状态机：`- id: X` 之后直到下一个 `- id:` 之间出现的第一个 `name: Y`。
+    const rows = []
+    let cur = null
+    for (const ln of text.split('\n')) {
+      const mi = ln.match(/^\s*-\s*id:\s*(\S+)/)
+      if (mi) { cur = { id: mi[1], name: null }; rows.push(cur); continue }
+      if (cur && cur.name === null) {
+        const mn = ln.match(/^\s+name:\s*['"]?([^'"\n]+)['"]?\s*$/ )
+        if (mn) cur.name = mn[1].trim()
+      }
+    }
+    for (const { id, name } of rows) {
+      if (!name || name.startsWith('cordis:')) continue
+      if (!/^[@a-zA-Z0-9]/.test(name)) continue
+      let ok = false
+      let lastCode = ''
+      for (const base of bases) {
+        try { require.resolve(name, { paths: [base] }); ok = true; break } catch (e) { lastCode = String((e && e.code) || e) }
+      }
+      if (!ok) problems.push({ src: spec.src, id, name, code: lastCode })
+    }
+  }
+  return problems
+}
 
 const INDENT = ' '.repeat(10)
 
@@ -210,4 +285,19 @@ if (CHECK) {
   fs.writeFileSync(bundleFile, bundleNext)
   console.log('written: cordis.patch.yml（presets:auto 区）')
 }
+// —— 预设引用校验（v0.16.12）：解析不了 = 该预设会整个激活失败、工具静默消失 ——
+{
+  const problems = validatePluginRefs()
+  if (problems.length) {
+    console.error('')
+    console.error('⛔ 预设里有 ' + problems.length + ' 个引用无法解析（装不上时该预设会整个激活失败，工具会静默消失）：')
+    for (const p of problems) console.error('   ' + p.src + '  ' + p.id + ' → ' + p.name + '  [' + p.code + ']')
+    console.error('   处理：确认包已安装 / 子路径确实在该包 exports 中导出 / 或从预设移除该行。')
+    process.exit(1)
+  }
+  console.log('OK: 预设引用全部可解析（' + bases_hint() + '）')
+}
 process.exit(failed ? 1 : 0)
+function bases_hint() {
+  return '已校验 profile: ' + (selectedProfiles.length ? selectedProfiles.join('/') : '(repo)')
+}

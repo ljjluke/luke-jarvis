@@ -6405,3 +6405,35 @@ test('协议开头必须钉死「派活前四件产物」（防模型跳过需�
   assert.ok(/蒸馏角色卡和员工入职.*不等于流程走完/.test(head), '必须明确"蒸馏/入职 ≠ 流程完成"')
   assert.ok(/jarvis_store\(mode="save", itemType="doc"/.test(head), '必须给出写产物的正确工具调用')
 })
+
+// ── v0.16.12 根治：预设引用可解析校验 + 工具注册不连坐 ──
+test('构建脚本：预设里每个 name 引用都必须在当前 profile 可解析（坏引用必须让构建失败）', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const path = await import('node:path')
+  const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
+  // --check 模式不写文件，只校验漂移；这里直接跑生成逻辑的校验部分
+  let ok = true
+  let out = ''
+  try {
+    out = execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-preset-patches.mjs')], { encoding: 'utf8', timeout: 60000 })
+  } catch (e) {
+    ok = false
+    out = String((e && (e.stdout || e.message)) || e)
+  }
+  assert.ok(ok, '预设构建/引用校验必须通过：' + out.slice(0, 500))
+  assert.ok(/OK: 预设引用全部可解析/.test(out), '构建输出必须含引用校验结论：' + out.slice(-300))
+  // 事故回归：这两个引用曾导致 jarvis-core 整块激活失败
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(path.join(ROOT, 'preset/agent.cordis.yml'), 'utf8')
+  assert.ok(!/dsh-workflow-worker-thread/.test(src), '不得再引用不存在的 dsh-workflow-worker-thread')
+  assert.ok(!/dsh-tool-subagent-control\/list-agents/.test(src), '不得再引用未导出的 list-agents 子路径')
+})
+test('工具注册：逐个注册互不连坐 + 失败有醒目汇总（防"工具静默消失"）', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
+  assert.ok(/const toolRegErrors = \[\]/.test(src), '应有注册失败登记表')
+  assert.ok(/for \(const def of TOOLS\) \{[\s\S]{0,400}?try \{[\s\S]{0,200}?ctx\.effect/.test(src), '必须逐个 try 注册')
+  assert.ok(/⛔ luke-jarvis 有/.test(src), '必须有醒目汇总错误')
+  assert.ok(!/for \(const def of TOOLS\) ctx\.effect\(\(\) => toolsSvc\.register\(def\)\)/.test(src),
+    '不得再用"一行 for + effect"（任一失败会连累全部）')
+})

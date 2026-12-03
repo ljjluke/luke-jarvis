@@ -2294,12 +2294,35 @@ export function apply(ctx, config) {
     // 1) 模型工具：tools 已注入（ctx.tools 就绪）；对无注入能力的宿主/测试环境降级 ctx.get
     const toolsSvc =
       (ctx && ctx.tools) || (typeof ctx.get === 'function' ? ctx.get('tools') : undefined)
+    // 工具注册失败的登记表（apply 末尾统一醒目汇报）
+    const toolRegErrors = []
     if (toolsSvc && typeof toolsSvc.register === 'function') {
-      // TOOLS 已在 tools/index.js 规范成 DSH ToolDefinition（execute + output{schema,render}），
-      // 这里直接注册，不再二次包装（包装会让「契约」出现两份实现）。
-      for (const def of TOOLS) ctx.effect(() => toolsSvc.register(def))
+      // v0.16.12：**逐个注册、互不连坐**。原写法 `for (const def of TOOLS) ctx.effect(...)`
+      //   里任一工具的 schema 不合法 → 整个循环效应失败 → 插件整块激活失败 → 全部工具静默消失，
+      //   而 DSH 只打一行 warning（服务照常起、接口 200，极难发现）。v0.16.8 就踩过这个坑。
+      for (const def of TOOLS) {
+        const nm = String((def && def.name) || '(unnamed)')
+        try {
+          ctx.effect(() => toolsSvc.register(def))
+        } catch (e) {
+          const msg = String((e && e.message) || e)
+          toolRegErrors.push({ name: nm, error: msg })
+          console.error('[luke-jarvis] ⚠️ 工具 ' + nm + ' 注册失败（其余工具不受影响）：' + msg)
+        }
+      }
     } else {
+      toolRegErrors.push({ name: '*', error: 'tools 服务不可用（模型工具全部未注册）' })
       console.error('[luke-jarvis] tools 服务不可用，模型工具未注册')
+    }
+    // 醒目汇总：注册失败 = 这些工具在会话里根本不存在（模型会报 unknown tool）
+    if (toolRegErrors.length) {
+      console.error('')
+      console.error('╔══════════════════════════════════════════════════════════════╗')
+      console.error('║ ⛔ luke-jarvis 有 ' + String(toolRegErrors.length).padEnd(2) + ' 个工具注册失败——这些工具在会话里不可用 ║')
+      for (const t of toolRegErrors) console.error('║   - ' + t.name + '：' + String(t.error).slice(0, 56))
+      console.error('║ 排查：output.schema 是否符合 DSH 契约（additionalProperties 必须为布尔）   ║')
+      console.error('╚══════════════════════════════════════════════════════════════╝')
+      console.error('')
     }
 
     // 1.5) 插件级硬拦截：顶层 captain 不得亲自执行（作用于**已存在**会话——preset 无法追溯修改时的兜底）

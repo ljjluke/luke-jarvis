@@ -6,6 +6,43 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.12] - 2026-12-03
+### 根治：预设坏引用导致 jarvis 整块激活失败 → 全部工具静默消失
+
+**故障现象**（/opt/work/vuln_manage）：7 张任务单全部 `status: None`、`assignments` 都是
+`running` 但**没有 childId**、`exec-map.json` 不存在 → 派活全部
+`aborted before dispatch`，成员会话一个都没建出来，工作区"没人干活"。
+
+**根因（启动日志铁证）**：
+
+```
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@deepseek-ai/dsh-workflow-worker-thread'
+Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './list-agents' is not defined
+  by "exports" in .../dsh-tool-subagent-control/package.json
+→ jarvis-core 整个插件激活失败 → 39 个 jarvis_* 工具全部消失
+```
+
+`preset/agent.cordis.yml` 里有两个**装不上**的引用（旧版部署残留）：
+① `@deepseek-ai/dsh-workflow-worker-thread` —— 包里根本没有这个包；
+② `@deepseek-ai/dsh-tool-subagent-control/list-agents` —— 该包 exports 未导出此子路径。
+
+**为什么一直没发现**：DSH 对激活失败只打一行 `warning: 1 entry did not activate`，
+服务照常启动、接口 200，症状是"工具静默消失"——单测全绿（不跑 DSH 插件加载），只有真实部署才暴露。
+
+**三处根治**：
+
+1. **移除两个坏引用**（它们都不是核心能力：worker-thread 是可选执行后端，list-agents 是列成员的小工具）。
+2. **构建期引用校验**（`scripts/build-preset-patches.mjs`）：逐个 `name:` 用 `require.resolve`
+   在**当前实际使用的 profile** 的 node_modules 里解析；解析不了 = 构建失败。
+   初版曾扫所有 profile，被旧备份 `web.rollback-*` 里残留的包误导而放行——已改为只校验当前 profile
+   （可用 `JARVIS_VERIFY_PROFILE` 指定），实证负例可被抓住。
+3. **工具注册不连坐 + 醒目错误**：原来 `for (const def of TOOLS) ctx.effect(...)` 任一工具
+   schema 不合法就让整块激活失败；改为逐个 try/catch，坏一个不影响其它，并在 apply 末尾打
+   醒目错误框，明确列出"哪些工具在会话里不可用"。
+
+验证：712/712 测试通过（新增 2 条：构建期引用校验、注册隔离契约）；
+实跑负例（往预设塞一个不存在包）→ 构建立即失败并点名该引用；清除后 → `OK: 预设引用全部可解析（已校验 profile: web）`。
+
 ## [0.16.11] - 2026-12-02
 ### 阶段网关回执可照抄 + 协议钉死「派活前四件产物」（实证：模型反复跳步）
 
