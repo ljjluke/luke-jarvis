@@ -939,6 +939,7 @@ export const ORG_TOOLS = [
         roleName: assignee,
         task: [subject, args.description, args.acceptance].filter(Boolean).join('\n\n'),
         stakes: String(args.stakes ?? 'medium'),
+        route: String(args.route ?? '').trim() || undefined,
         projectDir: projectDir || undefined,
       })
       brief = textOf(b)

@@ -6522,3 +6522,23 @@ test('jarvis_provision：市场无匹配时必须给 marketNote（区分"没有"
   }
   assert.ok('marketSource' in r, '必须暴露市场数据来源')
 })
+
+// ── v0.16.16：brief 顶部档位横幅（实证 T7 complex 单 0 次 ponder）──
+test('jarvis_member_brief：standard/complex 档必须在 brief 最顶部给 ponder 指令（不是埋在 15KB 后）', async () => {
+  const { REVIEW_TOOLS } = await import('../src/host/tools/review.js')
+  const t = REVIEW_TOOLS.find((x) => x.name === 'jarvis_member_brief')
+  const run = (args) => t.execute(args, { agent: { session: { header: { cwd: '/tmp' } } } }, { get: () => undefined })
+  // complex 档
+  const r = await run({ roleName: '架构师', stakes: 'high', route: 'complex', task: '写接口契约' })
+  const pos = r.brief.indexOf('本单档位')
+  assert.ok(pos > -1, 'complex 档 brief 必须有档位横幅')
+  assert.ok(pos / r.brief.length < 0.05, '横幅必须在 brief 前 5%（实测埋在第 3-4% 时 complex 单 0 次 ponder）：实际 ' + (Math.round(pos / r.brief.length * 100)) + '%')
+  const seg = r.brief.slice(pos, pos + 1000)
+  assert.ok(/ponder_start/.test(seg), '横幅必须给可照抄的 ponder_start 命令')
+  assert.ok(/ponder_verify/.test(seg), '横幅必须要求交活前 verify')
+  assert.ok(/中途别跑偏|中断 ponder/.test(seg), '必须警告中途别中断 ponder')
+  assert.ok(/subagent/.test(seg), '必须说明成员能起 subagent（防被拒后误判为环境不支持）')
+  // easy-direct 档：不放横幅
+  const e = await run({ roleName: '前端', stakes: 'low', route: 'easy-direct', task: '改个文案' })
+  assert.ok(e.brief.indexOf('本单档位') === -1 || e.brief.slice(e.brief.indexOf('本单档位'), e.brief.indexOf('本单档位') + 50).length === 0, 'easy-direct 档不该放 ponder 横幅（免得打扰）')
+})

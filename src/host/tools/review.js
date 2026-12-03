@@ -165,6 +165,7 @@ export const REVIEW_TOOLS = [
         roleName: { type: 'string', description: '成员在团队里的职位名（如 猎头/合规与信创涉密专家/开发-前端A）' },
         task: { type: 'string', description: '本次派给他的任务（写清交付物与验收）——须知会带上"你的本次任务"一节' },
         stakes: { type: 'string', description: '本次任务赌注 high/medium/low（默认 medium）——决定 ponder 深度说明' },
+        route: { type: 'string', description: '本次任务档位 easy-direct/standard/complex（来自任务单 meta.route）——决定须知顶部是否放 ponder 横幅' },
         projectDir: { type: 'string', description: '项目目录（默认当前工作目录）——用于给出黑板/产出/ponder 数据目录路径' },
         ponderDir: { type: 'string', description: 'ponder 实现目录（缺省自动探测：DSH 插件 ponder-skill 包内 skills/ponder，其次 ~/.dsh/skills/ponder）——仅在环境无 ponder_* 工具时按此路径用 bash 直接跑 step-guard.js' },
       },
@@ -339,9 +340,41 @@ export const REVIEW_TOOLS = [
         '',
       ].join('\n')
 
+      // v0.16.16：本单档位横幅——放在最顶部。
+      //   实证：complex 单的 brief 15KB，ponder 要求埋在第 3-4% 处时，T7 实测 0 次 ponder、
+      //   模型输出仅两句英文就转去做别的事；唯一跑满的探针单是因为任务描述第一句就写了 ponder_start。
+      //   → 能力没问题（探针证明了链路可用），问题在要求埋得太深。
+      const tierBanner = (() => {
+        try {
+          const routeIn = String(args.route ?? '').trim().toLowerCase()
+          const stakesIn = String(stakes || '').toLowerCase()
+          if (routeIn === 'easy-direct' || routeIn === 'easy' || routeIn === 'easy-ponder') return ''
+          const isComplex = routeIn === 'complex' || routeIn === 'full-ponder' || stakesIn === 'high'
+          return [
+            '',
+            '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━',
+            `⛔ 本单档位：${isComplex ? 'complex' : 'standard'} —— **需要下判断/出结论的活，先 ponder 再动手**`,
+            '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━',
+            '',
+            '**你开工的第一个动作**（在跑任何 bash/SSH/写文件之前）：',
+            `1. ponder_start(question="<本单要回答的决策/结论>", stakes="${isComplex ? 'high' : 'medium'}")  → 记下 runId`,
+            '2. 每阶段：ponder_step(runId, stage, phase="before") → 执行该阶段 → ponder_step(..., phase="after", agents=<真实子agent数>)',
+            '3. 交活前 ponder_verify(runId) —— verdict=PASS 才允许上报完成',
+            '',
+            '⚠️ **中途别跑偏**：执行中冒出别的事（装环境/调依赖/处理报错），先写黑板或回报里记一笔，',
+            '   **不要为了它中断 ponder**——ponder 中断 = 等于没跑（收口会打回）。',
+            '⚠️ **你有 subagent 权限**：你是 depth-1 成员子会话，能起 8/5/3 个并行子 agent（bagua/plans/score 等阶段）。',
+            '   若 subagent 被拒，那是 jarvis 闸的 bug，**上报 captain**，不要改写成主线程自模拟后谎报 agent 数。',
+            '',
+            '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━',
+            '',
+          ].join('\n')
+        } catch { return '' }
+      })()
       const brief = [
         `【${role} · 开工须知（本项目团队正式成员，不是执行手）】`,
         '',
+        tierBanner,
         noCardBanner,
         JARVIS_CULTURE,
         '',
