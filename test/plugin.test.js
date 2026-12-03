@@ -6437,3 +6437,22 @@ test('工具注册：逐个注册互不连坐 + 失败有醒目汇总（防"工�
   assert.ok(!/for \(const def of TOOLS\) ctx\.effect\(\(\) => toolsSvc\.register\(def\)\)/.test(src),
     '不得再用"一行 for + effect"（任一失败会连累全部）')
 })
+
+// ── v0.16.13：预设模板变量白名单（{{cwd}} 让每个会话首轮报错退出）──
+test('预设里的模板变量只允许 provider/model（写别的会让会话首轮直接报错退出）', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
+  for (const f of ['preset/agent.cordis.yml', 'preset/jarvis-captain.cordis.yml']) {
+    let text = ''
+    try { text = fs.readFileSync(path.join(ROOT, f), 'utf8') } catch { continue }
+    const bad = []
+    text.split('\n').forEach((ln, i) => {
+      if (ln.trim().startsWith('#')) return
+      for (const m of ln.matchAll(/{{([a-zA-Z_][a-zA-Z0-9_]*)}}/g)) {
+        if (m[1] !== 'provider' && m[1] !== 'model') bad.push(f + ':' + (i + 1) + ' {{' + m[1] + '}}')
+      }
+    })
+    assert.deepStrictEqual(bad, [], '非注释行出现未注册模板变量（DSH 只注册 provider/model）：' + bad.join(', '))
+  }
+})

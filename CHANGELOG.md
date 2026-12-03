@@ -6,6 +6,40 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.13] - 2026-12-03
+### 根治「派活成功但成员几秒就停」：persona 里用了 DSH 未注册的模板变量 {{cwd}}
+
+**实证**（vuln_manage 成员子会话 4a6d55ab，17KB 日志）：
+
+```
+turn/start → step/start → step/end → turn/end
+turn/end.reason = error:
+  unknown prompt variable "{{cwd}}" in section "deployment:persona-prefix";
+  registered variables: provider, model
+工具调用：0 次
+```
+
+即：`assignment.dispatched` 已成功、`childId` 也有了，但子会话**第一轮就报错退出**，
+一个工具都没跑——用户看到的就是"派活了但成员几秒就停/每次都自动停"。
+
+**根因**：`preset/agent.cordis.yml` 的 jarvis persona 里写了
+`on model {{model}} (workspace {{cwd}})`；DSH 的 system-prompt 只注册 `provider` 与 `model`
+两个变量，`{{cwd}}` 从来不存在（原注释里"resolves from workspace"是错的）。
+凡是走该 persona 的预设（jarvis-org / 岗位预设 / 成员子会话）**全部受影响**。
+
+**修复**：
+
+1. 删除 persona 里的 `{{cwd}}`，并修正那句误导注释；
+2. **构建期模板变量白名单校验**：扫预设所有非注释行的 `{{xxx}}`，只允许 `provider`/`model`，
+   其余一律构建失败并点名「第几行、哪个变量」——防止同类问题再次上线；
+3. 撤掉治标方案：删除 `/etc/systemd/system/dsh-web.service.d/91-member-preset.conf`
+   （那条把成员预设钉到 `anchored-standard` 的 drop-in 走错了方向——该预设不带 jarvis 协议，
+   换成它会让成员既不跑 ponder 也不走阶段闸）。
+
+验证：713/713 测试通过（新增模板变量白名单断言）；
+负例实测（把 `{{cwd}}` 塞回预设）→ 构建立即失败并报
+`{{cwd}}  UNKNOWN_PROMPT_VARIABLE(line 32, only provider/model)`。
+
 ## [0.16.12] - 2026-12-03
 ### 根治：预设坏引用导致 jarvis 整块激活失败 → 全部工具静默消失
 

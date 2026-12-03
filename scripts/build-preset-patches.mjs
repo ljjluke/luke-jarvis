@@ -112,6 +112,31 @@ function validatePluginRefs() {
       if (!ok) problems.push({ src: spec.src, id, name, code: lastCode })
     }
   }
+  // ── 模板变量白名单（v0.16.13）──
+  // DSH 的 system-prompt 只注册 provider / model；写别的会让该预设的每个会话首轮报错退出
+  //   （实证：persona 里写 {{cwd}} → "unknown prompt variable" → 成员 0 次工具调用即结束）。
+  const ALLOWED_VARS = new Set(['provider', 'model'])
+  for (const spec of SPECS) {
+    let text = ''
+    try { text = fs.readFileSync(path.join(ROOT, spec.src), 'utf8') } catch { continue }
+    const badVars = []
+    let lineNo = 0
+    for (const ln of text.split('\n')) {
+      lineNo += 1
+      if (ln.trim().startsWith('#')) continue // 注释不参与模板渲染
+      for (const m2 of ln.matchAll(/\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}/g)) {
+        if (!ALLOWED_VARS.has(m2[1])) badVars.push({ v: m2[1], line: lineNo })
+      }
+    }
+    for (const b of badVars) {
+      problems.push({
+        src: spec.src,
+        id: '(persona/section)',
+        name: '{{' + b.v + '}}',
+        code: 'UNKNOWN_PROMPT_VARIABLE(line ' + b.line + ', only provider/model)',
+      })
+    }
+  }
   return problems
 }
 
