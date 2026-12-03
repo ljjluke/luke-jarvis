@@ -542,6 +542,15 @@ export function captainExecutionGuard(exec) {
         `${new Date().toISOString()} tool=${name} sid=${sessionId} cwd=${cwd} captains=[${[..._captainIds(String(cwd))].join(',')}]\n`,
       )
     } catch {}
+    // v0.16.14：成员子会话永远不是 captain。
+    //   实证：jarvis 派活走 .jarvis/tickets/（不建 .agent-teams/team.json）→ 认不出 captain
+    //   → ANY_TOPLEVEL 兜底把所有会话都当 captain，**包括 depth-1 的成员子会话** →
+    //   成员调 subagent 被拒 → ponder 的并行阶段（bagua≥8/plans≥5）起不了子 agent。
+    //   成员权限由它的 preset 决定，不该被顶层闸限制。
+    const hdr = (session && session.header) || {}
+    const isSubAgent = String(hdr.origin || '') === 'subagent' || Number(hdr.delegationDepth || 0) >= 1
+    if (isSubAgent) return undefined
+
     const captains = _captainIds(String(cwd))
     // 根治（2026-11-16）：ANY_TOPLEVEL 表示「jarvis 工作区但认不出 captain（未建队）」——
     // 此时任何顶层会话都按 captain 处理，禁止自行执行/开子 agent。

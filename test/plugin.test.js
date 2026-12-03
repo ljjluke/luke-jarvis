@@ -6456,3 +6456,22 @@ test('预设里的模板变量只允许 provider/model（写别的会让会话�
     assert.deepStrictEqual(bad, [], '非注释行出现未注册模板变量（DSH 只注册 provider/model）：' + bad.join(', '))
   }
 })
+
+// ── v0.16.14：成员子会话不得被当作 captain（否则 ponder 并行阶段起不来）──
+test('captainExecutionGuard：depth-1 成员子会话（origin=subagent）必须放行 subagent', async () => {
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const { captainExecutionGuard } = await import('../src/host/gates/stage.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subm-'))
+  fs.mkdirSync(path.join(dir, '.jarvis'), { recursive: true })
+  const mkExec = (hdr) => ({ name: 'subagent', agent: { session: { id: 'member-1', header: { cwd: dir, ...hdr } } } })
+  try {
+    // 成员子会话（origin=subagent, depth≥1）→ 必须放行（它要用 subagent 跑 ponder 并行阶段）
+    assert.equal(captainExecutionGuard(mkExec({ origin: 'subagent', delegationDepth: 1 })), undefined,
+      '成员子会话不得被 captain 闸拦（实证：T1 架构师因此无法起 ponder 子 agent）')
+    assert.equal(captainExecutionGuard(mkExec({ delegationDepth: 2 })), undefined, 'depth≥1 一律放行')
+    // 顶层会话（无 origin/depth）→ 未建队时仍按 captain 拦
+    assert.ok(typeof captainExecutionGuard(mkExec({})) === 'string', '顶层会话在未建队时仍应被拦')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})

@@ -6,6 +6,26 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.14] - 2026-12-03
+### 成员子会话被误判为 captain → ponder 并行阶段起不了子 agent
+
+**实证**（vuln_manage T1 架构师会话，模型原话）：
+
+> 子代理工具被插件级闸门拦截（本会话按"未建队"判定，`subagent`/`workflow` 均被拒）。
+> 我先登记这个环境卡点，然后用主线程八视角完成八卦镜（不虚报 agent 数）。
+
+**根因**：jarvis 派活走 `.jarvis/tickets/`（不再建 `.agent-teams/<team>/team.json`）→
+`_captainIds()` 认不出 captain（`found=0`）→ 返回 `ANY_TOPLEVEL` 兜底 →
+`captainExecutionGuard` 把**所有顶层会话**都当 captain，**包括 `origin=subagent`、
+`delegationDepth≥1` 的成员子会话** → 成员调 `subagent` 被拒 → ponder 的并行阶段
+（bagua≥8 / plans≥5 / score≥3 / simulate≥3 / debate≥3）只能退化为主线程自模拟。
+
+**修法**：`captainExecutionGuard` 在 captain 判定前先识别成员子会话
+（`session.header.origin === 'subagent'` 或 `delegationDepth ≥ 1`）→ 直接放行。
+成员的执行权限由它的 preset（jarvis-org 带 delegation）决定，不该受顶层闸限制。
+
+验证：714/714 测试通过（新增：depth-1 子会话必须放行 subagent，顶层仍拦）。
+
 ## [0.16.13] - 2026-12-03
 ### 根治「派活成功但成员几秒就停」：persona 里用了 DSH 未注册的模板变量 {{cwd}}
 
