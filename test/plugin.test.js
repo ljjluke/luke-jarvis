@@ -6542,3 +6542,21 @@ test('jarvis_member_brief：standard/complex 档必须在 brief 最顶部给 pon
   const e = await run({ roleName: '前端', stakes: 'low', route: 'easy-direct', task: '改个文案' })
   assert.ok(e.brief.indexOf('本单档位') === -1 || e.brief.slice(e.brief.indexOf('本单档位'), e.brief.indexOf('本单档位') + 50).length === 0, 'easy-direct 档不该放 ponder 横幅（免得打扰）')
 })
+
+// ── v0.16.17：dispatch 任务描述第一行必须带 ponder 前置声明 ──
+test('jarvis_dispatch_task：complex/standard 单的任务描述第一行必须有 ponder 前置声明', async () => {
+  const fs = await import('node:fs')
+  const src = fs.readFileSync(new URL('../src/host/tools/org.js', import.meta.url), 'utf8')
+  assert.ok(/const ponderLead =/.test(src), '应有 ponderLead 生成逻辑')
+  assert.ok(/本单是 complex 档/.test(src) && /本单是 standard 档/.test(src), '两档都要有各自文案')
+  assert.ok(/开工第一个动作必须是 ponder_start/.test(src), 'complex 档必须写"第一个动作"')
+  assert.ok(/不要为它中断 ponder/.test(src), '必须防跑偏（实证 T5 去装数据库）')
+  // 描述拼接顺序：ponderLead 必须在 body 之前
+  const iLead = src.indexOf('const ponderLead =')
+  const iDesc = src.indexOf('const description = [', iLead)
+  assert.ok(iDesc > iLead, 'description 定义必须在 ponderLead 之后')
+  const seg = src.slice(iDesc, iDesc + 200)
+  assert.ok(/description = \[\s*\n?\s*ponderLead/.test(seg) || seg.indexOf('ponderLead') < seg.indexOf('body ||'), 'ponderLead 必须排在 body 之前（任务描述第一行）')
+  // easy-direct 不放
+  assert.ok(/const ponderLead = isEasy \? '' :/.test(src), 'easy-direct 档必须跳过前置声明')
+})

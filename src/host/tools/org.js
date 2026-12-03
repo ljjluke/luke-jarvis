@@ -952,7 +952,21 @@ export const ORG_TOOLS = [
     }
     const body = String(args.description ?? '').trim()
     const acceptance = String(args.acceptance ?? '').trim()
+    // v0.16.17：把 ponder 前置声明放到**任务描述第一行**。
+    //   实证：唯一跑满 ponder 的探针单，是靠任务描述第一句写了 ponder_start；
+    //   而 T7（complex、要出字段判据）0 次 ponder —— 说明"只放在须知里"仍会被跳过。
+    const routeIn = String(args.route ?? '').trim().toLowerCase()
+    const stakesIn = String(args.stakes ?? '').trim().toLowerCase()
+    const isEasy = routeIn === 'easy-direct' || routeIn === 'easy' || routeIn === 'easy-ponder'
+    const isComplex = routeIn === 'complex' || routeIn === 'full-ponder' || stakesIn === 'high'
+    const ponderLead = isEasy ? '' : (isComplex
+      ? '⛔ **本单是 complex 档：开工第一个动作必须是 ponder_start(question="<本单要回答的决策>", stakes="high")**，'
+        + '然后按十阶段推进（before→执行→after 报真实子agent数），交活前 ponder_verify 拿到 PASS。'
+        + '执行中冒出别的事（装环境/调依赖）先记黑板，**不要为它中断 ponder**。详见须知顶部横幅。'
+      : '本单是 standard 档：**先 ponder_start 再动手**（十阶段可精简 agent 规模但阶段一个不少），'
+        + '交活前 ponder_verify 拿到 PASS。详见须知顶部横幅。')
     const description = [
+      ponderLead,
       body || '（见 subject）',
       acceptance ? `验收标准：${acceptance}` : '',
       brief ? '\n---\n' : '',

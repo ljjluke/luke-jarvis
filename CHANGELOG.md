@@ -6,6 +6,25 @@
 > 0.14.1 之后直接跳到 0.15.1（0.15.0 是上游版本号，其审计修复已移植进 0.15.1）。因此 0.14.1 → 0.15.3 之间的
 > 全部真实提交都归入下面 0.15.1 / 0.15.2 / 0.15.3 三条；条目逐条来自 `git log`，不含臆造改动。
 
+## [0.16.17] - 2026-12-03
+### 派活时把 ponder 声明写进「任务描述第一行」（比 brief 横幅更强）
+
+**为什么还要加一道**（v0.16.16 已经把横幅放 brief 顶部 1%）：实证对比显示差别在**任务描述**——
+唯一跑满 ponder 的探针单，是因为它的 `description` **第一句**就写了 `ponder_start`；
+而 T7（complex、要出字段判据）description 只写"按任务说明 T7 段执行"，brief 横幅它也没跟。
+
+**改法**（`src/host/tools/org.js` 的 `jarvis_dispatch_task`）：
+`description` 拼接时在最前面插入 `ponderLead`：
+- **complex**（route=complex 或 stakes=high）：
+  `⛔ 本单是 complex 档：开工第一个动作必须是 ponder_start(...)` + 十阶段推进 + `ponder_verify` PASS
+  + **执行中冒出别的事先记黑板，不要为它中断 ponder**
+- **standard**：温和版（先 ponder_start 再动手，阶段可精简但一个不少）
+- **easy-direct**：不加（不打扰）
+
+这层是「captain 不用记、模型绕不过」：不用 captain 手写，也不需要模型读到 brief 深处才看到。
+
+验证：718/718 测试通过（新增：两档文案、ponderLead 必须排在 body 之前、easy-direct 跳过）。
+
 ## [0.16.16] - 2026-12-03
 ### brief 顶部加档位横幅：把 ponder 指令从 15KB 长文第 3-4% 提到第 1%
 
